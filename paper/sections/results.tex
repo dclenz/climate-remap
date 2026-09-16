@@ -1,0 +1,68 @@
+\section{Results}
+\label{sec:results}
+
+\subsection{Implementation validation}
+
+The current implementation completes a coverage-aware \mpas--\roms--\mpas loop
+for temperature and salinity and records complete profiles and per-level error
+fields.  In the regularized Bay of Bengal reference configuration (degree two,
+$11^3$ forward controls, $17^3$ reverse controls, and regularization strength
+one on each leg), 210,667 \mpas\ points satisfy the horizontal and vertical
+eligibility rules.  The preliminary round-trip metrics are shown in
+Table~\ref{tab:preliminary}.  These values establish an engineering baseline;
+they do not yet establish forward-error dominance, conservation, or superiority
+to another remapper.
+
+\begin{table}[ht]
+\centering
+\caption{Preliminary regularized Bay of Bengal round-trip reference. Units follow
+the source data and must be confirmed before publication.}
+\label{tab:preliminary}
+\begin{tabular}{lrrr}
+\toprule
+Field & Bias & RMSE & Maximum absolute error \\
+\midrule
+Temperature & $-9.15246\times 10^{-5}$ & 0.0156697 & 0.344090 \\
+Salinity    &  $1.39794\times 10^{-5}$ & 0.0149425 & 0.238295 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Approximation convergence}
+\resultsneeded
+
+\begin{figure}[ht]
+\centering
+\fbox{\parbox[c][1.4in][c]{0.88\linewidth}{\centering
+Placeholder: RMSE, 99th-percentile error, inventory error, and model size versus
+forward control-point count, with one panel per field/domain.}}
+\caption{Forward control-lattice convergence after reverse-fidelity convergence
+has been demonstrated.}
+\label{fig:control-convergence}
+\end{figure}
+
+\subsection{Spline degree and regularization}
+\resultsneeded
+
+\begin{figure}[ht]
+\centering
+\fbox{\parbox[c][1.3in][c]{0.88\linewidth}{\centering
+Placeholder: degree--regularization tradeoff, including error and bounds
+violations.}}
+\caption{Accuracy and physical-admissibility tradeoffs for degrees one through
+four and strictly positive regularization strengths.}
+\label{fig:degree-regularization}
+\end{figure}
+
+\subsection{Domain and mesh-resolution sensitivity}
+\resultsneeded
+
+\subsection{Comparison with conventional remapping}
+\resultsneeded
+
+\subsection{Short ROMS integrations and computational cost}
+\resultsneeded
+
+\todo{Replace all placeholders with tables containing units, sample counts,
+confidence/timing ranges, and exact settings. Include spatial error maps for
+coasts, bathymetric transitions, and the largest errors.}

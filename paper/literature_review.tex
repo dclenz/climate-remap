@@ -1,0 +1,414 @@
+\documentclass[11pt]{article}
+
+\usepackage{lmodern}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{enumitem}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+\newcommand{\verify}{\textcolor{red}{[VERIFY IN FULL TEXT]}}
+\newcommand{\positioning}{\textbf{Possible use in our paper:} }
+\setlength{\emergencystretch}{3em}
+
+\title{Literature Review Notes: Spline-Based Climate-Model Remapping}
+\author{Working notes---not manuscript prose}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\noindent
+\textbf{Purpose and status.} These are deliberately expansive reading notes.
+Bibliographic metadata and DOI-level facts were checked against publisher or
+Crossref records where practical. Method interpretations based only on abstracts
+are marked for full-text verification. This file should be edited down before
+material is moved into the manuscript.
+
+\section{How climate and Earth-system components are coupled}
+
+\subsection*{Hill et al. (2004): Earth System Modeling Framework}
+
+\begin{itemize}[leftmargin=*]
+  \item Citation: Hill et al., ``The Architecture of the Earth System Modeling
+        Framework,'' \emph{Computing in Science \& Engineering}, 2004,
+        doi:10.1109/MCISE.2004.1255817 \citep{hill2004esmf}.
+  \item Problem: reusable software architecture for composing Earth-system model
+        components and managing data exchange.
+  \item Relevance: remapping is embedded in a larger coupling system that also
+        handles component interfaces, grids, clocks, metadata, and communication.
+        We should not imply that a spline evaluator by itself replaces a coupler.
+  \item \positioning MFA is a candidate field-transfer service inside or beside
+        such infrastructure, not a replacement for orchestration.
+  \item \verify Which regridding operators and conservation guarantees belong to
+        the specific ESMF version used for our eventual baseline.
+\end{itemize}
+
+\subsection*{Valcke et al. (2012) and Valcke (2013): coupling technology and OASIS3}
+
+\begin{itemize}[leftmargin=*]
+  \item Citations: Valcke et al., ``Coupling technologies for Earth System
+        Modelling,'' \emph{GMD}, 2012, doi:10.5194/gmd-5-1589-2012
+        \citep{valcke2012coupling}; Valcke, ``The OASIS3 coupler,'' \emph{GMD},
+        2013, doi:10.5194/gmd-6-373-2013 \citep{valcke2013oasis}.
+  \item Problem: survey and concrete coupler for exchanging fields among model
+        components with different decompositions and grids.
+  \item Useful framing: coupling includes temporal sequencing, parallel
+        communication, transformations, and spatial interpolation. File-based
+        and online modes impose different performance priorities.
+  \item \positioning Our first paper is about a spatial transformation and a
+        one-way initialization workflow. Say explicitly that time interpolation,
+        online scheduling, and two-way feedback are outside scope.
+\end{itemize}
+
+\subsection*{OASIS3-MCT, MCT, and YAC}
+
+\begin{itemize}[leftmargin=*]
+  \item Craig, Valcke, and Coquart (2017), OASIS3-MCT\_3.0,
+        doi:10.5194/gmd-10-3297-2017 \citep{craig2017oasis}.
+        Focus: development and performance of a coupler using MCT.
+  \item Larson, Jacob, and Ong (2005), Model Coupling Toolkit,
+        doi:10.1177/1094342005056115 \citep{larson2005mct}. Related MxN
+        communication and interpolation paper:
+        doi:10.1177/1094342005056116 \citep{jacob2005mxn}.
+  \item Hanke et al. (2016), YAC 1.2.0,
+        doi:10.5194/gmd-9-2755-2016 \citep{hanke2016yac}. Its abstract explicitly
+        describes parallel neighborhood search, interpolation, communication,
+        regular and irregular spherical grids, and multiple interpolation
+        choices.
+  \item These reinforce a common design: construct a mapping/search relation for
+        a source--target pair, then communicate and apply it repeatedly.
+  \item \positioning Contrast the lifecycle carefully. MFA also has setup
+        (parameterization and fit), but its output is a field representation that
+        can be queried on another target without source--target polygon overlap.
+        Conventional weights may still be much cheaper when one mesh pair and
+        many timesteps dominate.
+\end{itemize}
+
+\subsection*{C-Coupler and current practice}
+
+\begin{itemize}[leftmargin=*]
+  \item Liu et al. (2018), ``C-Coupler2: a flexible and user-friendly community
+        coupler for model coupling and nesting,'' \emph{GMD},
+        doi:10.5194/gmd-11-3557-2018 \citep{liu2018ccoupler}.
+  \item Include if the introduction needs another modern nesting/coupling
+        example. It is not necessary to enumerate every coupler.
+  \item Better literature message: production systems offer a menu of transfer
+        operators because requirements differ. Our work adds evidence for one
+        representation, not a new end-to-end coupler.
+\end{itemize}
+
+\section{Classical conservative remapping}
+
+\subsection*{Dukowicz and Kodis (1987)}
+
+\begin{itemize}[leftmargin=*]
+  \item ``Accurate Conservative Remapping (Rezoning) for Arbitrary
+        Lagrangian--Eulerian Computations,'' doi:10.1137/0908037
+        \citep{dukowicz1987remapping}.
+  \item Foundational conservative rezoning. The key idea is preserving integrated
+        quantities while moving between meshes.
+  \item \positioning Use as historical foundation, then focus the detailed
+        comparison on spherical climate-grid literature.
+\end{itemize}
+
+\subsection*{Jones (1999)}
+
+\begin{itemize}[leftmargin=*]
+  \item ``First- and Second-Order Conservative Remapping Schemes for Grids in
+        Spherical Coordinates,'' \emph{Monthly Weather Review},
+        doi:10.1175/1520-0493(1999)127$<$2204:FASOCR$>$2.0.CO;2
+        \citep{jones1999conservative}.
+  \item Problem: conservative transfer between spherical grids. First-order
+        overlap uses cell means; second order uses reconstructed gradients.
+  \item Strength: conservation is designed into the weights. Higher order can
+        improve local accuracy, but reconstruction and monotonicity require care.
+  \item \positioning This is the natural conceptual baseline for tracer
+        inventories. MFA must report inventory error honestly because its
+        regularized least-squares objective does not impose the same guarantee.
+  \item \verify Exact assumptions, normalization conventions, and limiter details
+        before writing a technical comparison.
+\end{itemize}
+
+\subsection*{Margolin and Shashkov (2003)}
+
+\begin{itemize}[leftmargin=*]
+  \item ``Second-order sign-preserving conservative interpolation (remapping) on
+        general grids,'' \emph{Journal of Computational Physics},
+        doi:10.1016/S0021-9991(02)00033-5 \citep{margolin2003sign}.
+  \item Important because conservation alone is insufficient for tracers:
+        high-order reconstruction can create negative or new extreme values.
+  \item \positioning Motivates reporting out-of-range fractions and magnitude,
+        not just RMSE. A regularization parameter may reduce oscillations, but it
+        is not a sign-preserving proof.
+\end{itemize}
+
+\subsection*{Lauritzen and Nair (2008); Ullrich et al. (2009)}
+
+\begin{itemize}[leftmargin=*]
+  \item Lauritzen and Nair, monotone and conservative cascade remapping,
+        doi:10.1175/2007MWR2181.1 \citep{lauritzen2008cascade}.
+  \item Ullrich, Lauritzen, and Jablonowski, geometrically exact conservative
+        remapping (GECoRe), doi:10.1175/2008MWR2817.1
+        \citep{ullrich2009gecore}.
+  \item These works illustrate that spherical geometry, consistency,
+        monotonicity, and conservation are separate design concerns.
+  \item \positioning Use to justify a multi-metric study. “Accurate” cannot mean
+        only a global norm.
+\end{itemize}
+
+\subsection*{Taylor (2024): truly conserving}
+
+\begin{itemize}[leftmargin=*]
+  \item ``Truly conserving with conservative remapping methods,'' \emph{GMD},
+        doi:10.5194/gmd-17-415-2024 \citep{taylor2024truly}.
+  \item Abstract-level lesson: even nominally conservative weights can fail to
+        preserve intended means/integrals when grid geometry or masks are not
+        represented appropriately; the paper proposes a correction procedure.
+  \item This is useful balance. We should not caricature conventional methods as
+        automatically perfect, but their edge cases do not excuse missing MFA
+        inventory diagnostics.
+  \item \verify Read the full normalization/correction procedure before using it
+        to design the baseline, especially for partially masked cells.
+\end{itemize}
+
+\section{Higher-order and unstructured-mesh transfer}
+
+\subsection*{Ullrich and Taylor (2015); Ullrich, Devendran, and Johansen (2016)}
+
+\begin{itemize}[leftmargin=*]
+  \item Part I: ``Arbitrary-Order Conservative and Consistent Remapping and a
+        Theory of Linear Maps,'' doi:10.1175/MWR-D-14-00343.1
+        \citep{ullrich2015part1}.
+  \item Part II: doi:10.1175/MWR-D-15-0301.1
+        \citep{ullrich2016part2}.
+  \item Verified abstract summary: Part I gives a unified framework for linear
+        remapping and constructs high-order conservative, consistent, optionally
+        monotone finite-element-to-finite-volume maps. Part II describes
+        finite-volume/finite-element combinations and arbitrary-order
+        nonmonotone maps.
+  \item These papers underpin TempestRemap-style comparisons even though the
+        article titles do not use the software name.
+  \item \positioning This is a strong alternative: high-order and conservative
+        transfer is already possible. Our differentiator must be continuous
+        representation/reuse or favorable measured tradeoffs, not merely “higher
+        order than bilinear.”
+\end{itemize}
+
+\subsection*{Supermesh and common refinement}
+
+\begin{itemize}[leftmargin=*]
+  \item Farrell et al. (2009), conservative interpolation between unstructured
+        meshes via supermesh construction,
+        doi:10.1016/j.cma.2009.03.004 \citep{farrell2009supermesh}.
+  \item Mahadevan et al. (2020), complete mesh representation with E3SM and MOAB,
+        doi:10.5194/gmd-13-2355-2020 \citep{mahadevan2020moab}.
+  \item Relevance: exact/common-refinement geometry is directly related to the
+        repository's MOAB-based coverage analysis and offers a conventional
+        conservative pathway.
+  \item \positioning A MOAB baseline may be especially credible for this group
+        because it avoids comparing against an artificially weak implementation.
+\end{itemize}
+
+\subsection*{MIRA evaluation protocol}
+
+\begin{itemize}[leftmargin=*]
+  \item Mahadevan et al. (2022), ``Metrics for Intercomparison of Remapping
+        Algorithms (MIRA) protocol applied to Earth system models,''
+        doi:10.5194/gmd-15-6601-2022 \citep{mahadevan2022mira}.
+  \item This is likely the most important experimental-design reference. It
+        argues for standardized evaluation across properties rather than one
+        error number.
+  \item \positioning Adopt compatible concepts: consistency, conservation,
+        monotonicity/physical admissibility, accuracy, and performance. Explain
+        any adaptation for 3-D ocean profiles and a round-trip proxy.
+  \item \verify Exact test functions, metrics, mesh pairs, and terminology before
+        claiming MIRA compliance. “MIRA-informed” may be safer unless the full
+        protocol is executed.
+\end{itemize}
+
+\section{Nonconservative interpolation and scattered-data alternatives}
+
+\subsection*{Nearest, bilinear, and bicubic interpolation}
+
+\begin{itemize}[leftmargin=*]
+  \item These are familiar, cheap baselines on compatible structured grids.
+        Bilinear interpolation is locally bounded for convex weights but does not
+        generally conserve a cell-integrated tracer. Bicubic interpolation can
+        be smoother and more accurate for smooth fields but may overshoot.
+  \item On an unstructured MPAS source, “bilinear” needs a precise construction;
+        do not use the label loosely. ESMF patch interpolation or local
+        triangulation may be the actual analogue.
+  \item \positioning Include one simple baseline to show what the extra model
+        complexity buys, but use a conservative baseline for the serious
+        practitioner comparison.
+\end{itemize}
+
+\subsection*{Radial basis functions, kriging, and local polynomial methods}
+
+\begin{itemize}[leftmargin=*]
+  \item Radial basis functions and kriging also construct continuous fields from
+        scattered samples. Their strengths include mesh independence and flexible
+        geometry; weaknesses can include global system cost, kernel/variogram
+        selection, conditioning, and limited conservation guarantees.
+  \item Local polynomial/moving least-squares methods can be scalable and local,
+        but neighborhood selection and boundary behavior matter.
+  \item Useful survey lead: Majdisova and Skala (2017), radial basis function
+        approximations, doi:10.1016/j.apm.2017.07.033
+        \citep{majdisova2017rbf}.
+  \item \positioning Mention these as representation-level alternatives, but a
+        full RBF/kriging benchmark would broaden the paper too far unless group
+        reviewers specifically request it.
+\end{itemize}
+
+\subsection*{Finite-element projection and mortar-like methods}
+
+\begin{itemize}[leftmargin=*]
+  \item Projection methods transfer a field by enforcing equality in a weak
+        space; common refinements or mortar interfaces permit nonmatching meshes.
+  \item They can be high order and conservative under appropriate spaces, but
+        require mesh intersections/integration and finite-element structure.
+  \item \positioning Conceptually close to fitting because both solve for
+        coefficients, but projection targets conservation/weak consistency while
+        current MFA minimizes sample residual plus smoothness.
+\end{itemize}
+
+\subsection*{Machine-learned remapping}
+
+\begin{itemize}[leftmargin=*]
+  \item Neural operators or learned down/upscaling are an active alternative, but
+        introduce training data, generalization, interpretability, and physical
+        constraint questions.
+  \item Recommendation: one sentence in future work at most. It distracts from a
+        controlled comparison among deterministic numerical methods.
+\end{itemize}
+
+\section{MPAS, ROMS, and the specific coupling setting}
+
+\subsection*{MPAS}
+
+\begin{itemize}[leftmargin=*]
+  \item Skamarock et al. (2012), ``A Multiscale Nonhydrostatic Atmospheric Model
+        Using Centroidal Voronoi Tessellations and C-Grid Staggering,''
+        doi:10.1175/MWR-D-11-00215.1 \citep{skamarock2012mpas}.
+  \item Ringler et al. (2010), energy/potential-vorticity treatment on arbitrary
+        C-grids, doi:10.1016/j.jcp.2009.12.007 \citep{ringler2010cgrid}.
+  \item Ringler et al. (2013), ``A multi-resolution approach to global ocean
+        modeling,'' doi:10.1016/j.ocemod.2013.04.010
+        \citep{ringler2013multiresolution}.
+  \item Use Ringler et al. for the ocean and variable-resolution motivation.
+        Skamarock et al. is atmospheric; cite it only for shared mesh/dynamical
+        heritage if relevant. \verify Confirm the exact MPAS ocean component and
+        canonical citation preferred by the data producers.
+\end{itemize}
+
+\subsection*{ROMS}
+
+\begin{itemize}[leftmargin=*]
+  \item Shchepetkin and McWilliams (2005), ``The Regional Oceanic Modeling System
+        (ROMS): a split-explicit, free-surface, topography-following-coordinate
+        oceanic model,'' doi:10.1016/j.ocemod.2004.08.002
+        \citep{shchepetkin2005roms}.
+  \item Relevance: explains the target model, terrain-following vertical
+        coordinates, and why a three-dimensional transfer must respect
+        bathymetry and wet masks.
+  \item \verify Identify the ROMS version/configuration and any standard
+        initialization/interpolation procedure currently used by this group.
+\end{itemize}
+
+\section{Multivariate functional approximation}
+
+\subsection*{Peterka et al. (2018): foundations}
+
+\begin{itemize}[leftmargin=*]
+  \item ``Foundations of Multivariate Functional Approximation for Scientific
+        Data,'' IEEE LDAV 2018, pp. 61--71,
+        doi:10.1109/LDAV.2018.8739195 \citep{peterka2018foundations}.
+  \item This is the primary MFA citation. It establishes a scientific-data model
+        based on multivariate tensor-product splines/NURBS and discusses
+        approximation of geometry and science variables.
+  \item Relevance: cite for the model, terminology, and broader representation
+        goals. Our paper should add the remapping/coupling evaluation rather than
+        re-explain every MFA implementation detail.
+  \item \verify Extract the exact objective, parameterization terminology, error
+        conventions, and parallel decomposition claims from the full paper.
+\end{itemize}
+
+\subsection*{Peterka et al. (2022): overview chapter}
+
+\begin{itemize}[leftmargin=*]
+  \item ``Multivariate Functional Approximation of Scientific Data,'' in
+        \emph{In Situ Visualization for Computational Science}, pp. 375--397,
+        doi:10.1007/978-3-030-81627-8\_17 \citep{peterka2022mfa}.
+  \item Authors include Peterka, Nashed, Grindeanu, Mahadevan, Yeh, and Lenz.
+  \item Useful for a more mature summary and references to rational approximation,
+        knot placement, and parallel continuity.
+  \item \positioning Cite one or both MFA sources; the conference paper is the
+        primary foundation, while the chapter can support a concise overview.
+\end{itemize}
+
+\subsection*{Related MFA implementation work}
+
+\begin{itemize}[leftmargin=*]
+  \item Grindeanu et al. (2019), scalable high-order continuity across block
+        boundaries, doi:10.1109/CLUSTER.2019.8891018
+        \citep{grindeanu2019continuity}.
+  \item This matters if the final experiments use multiple MFA blocks or claim
+        scalability beyond a single regional block. Otherwise it can remain in
+        background notes.
+  \item The current climate-remap implementation uses positive derivative
+        regularization and tensor-product control lattices. The paper must give
+        the exact penalty and knot placement rather than relying only on generic
+        MFA citations.
+\end{itemize}
+
+\section{Positioning and likely reviewer questions}
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Why not use SCRIP/ESMF/TempestRemap?}\\
+        Answer with measured workflow tradeoffs. Target-independent evaluation,
+        representation reuse, smoothness, and joint downstream analysis are
+        hypotheses. Exact conservation is an acknowledged advantage of
+        conservative methods.
+  \item \textbf{Does round-trip error measure forward error?}\\
+        Only after reverse convergence and preferably a direct withheld or
+        manufactured-field validation. Show this explicitly.
+  \item \textbf{What about heat and salt conservation?}\\
+        Report common-volume inventories and compare with a conservative
+        baseline. Do not rely on near-zero mean point error.
+  \item \textbf{Will splines overshoot at coasts/fronts?}\\
+        Report extrema, violation fractions, high-gradient subsets, and maps
+        across degrees and regularization.
+  \item \textbf{Is this interpolation of point values or remapping cell
+        averages?}\\
+        Establish the semantics of MPAS/ROMS fields. This distinction can change
+        the appropriate error and conservation interpretation.
+  \item \textbf{Why tensor-product splines on an irregular masked ocean domain?}\\
+        Demonstrate behavior on three contrasting domains and acknowledge where
+        multi-block/local refinement or a different method is needed.
+  \item \textbf{Does it improve the coupled simulation?}\\
+        The short ROMS trajectory tests startup usefulness. Avoid claims about
+        long-term predictive skill.
+  \item \textbf{Is it faster or smaller?}\\
+        Separate build, apply, serialization, and changing-target costs. Compare
+        current provenance-backed runs, not only historical optimized timings.
+\end{enumerate}
+
+\section{Recommended reading order}
+
+\begin{enumerate}
+  \item MIRA \citep{mahadevan2022mira} for the evaluation framework.
+  \item Jones \citep{jones1999conservative} and Ullrich et al.
+        \citep{ullrich2015part1,ullrich2016part2} for principal alternatives.
+  \item Taylor \citep{taylor2024truly} for masks/geometry caveats in conservation.
+  \item Peterka et al. \citep{peterka2018foundations,peterka2022mfa} for MFA.
+  \item Ringler et al. \citep{ringler2013multiresolution} and Shchepetkin and
+        McWilliams \citep{shchepetkin2005roms} for model context.
+  \item Valcke et al. \citep{valcke2012coupling} and YAC
+        \citep{hanke2016yac} for coupling-system context.
+\end{enumerate}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

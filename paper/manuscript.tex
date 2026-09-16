@@ -1,0 +1,70 @@
+\documentclass[11pt]{article}
+
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{tabularx}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+\newcommand{\mfa}{MFA}
+\newcommand{\mpas}{MPAS}
+\newcommand{\roms}{ROMS}
+\newcommand{\todo}[1]{\textcolor{red}{[AUTHOR TODO: #1]}}
+\newcommand{\resultsneeded}{\textcolor{blue}{[RESULTS TO BE COMPLETED]}}
+\setlength{\emergencystretch}{2em}
+
+\title{Spline-Based Remapping for One-Way Coupling Between Global and Regional
+Ocean Models}
+\author{\todo{author list and affiliations}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Coupling global and regional ocean simulations requires transferring fields
+between meshes with different geometry and resolution.  Conventional coupling
+systems commonly apply interpolation or conservative overlap weights constructed
+for a particular source--target mesh pair.  We investigate an alternative in
+which multivariate functional approximation (\mfa) represents fields from the
+Model for Prediction Across Scales (\mpas) as regularized tensor-product
+B-splines, and the resulting continuous model is evaluated on a Regional Ocean
+Modeling System (\roms) mesh.  The representation separates fitting from target
+evaluation, permits explicit control of approximation complexity and smoothness,
+and can be reused for different target point sets.  We propose a controlled
+evaluation on the Bay of Bengal, Niskine, and a four-mesh Gulf/Jet Stream test
+family.  Experiments vary control-lattice resolution, spline degree, and positive
+regularization strength; assess a converged \mpas--\roms--\mpas remap loop;
+measure conservation and physical bounds; compare against established remapping
+methods; and test the effect of remapped initial conditions over short \roms
+integrations. \resultsneeded\ The intended contribution is not a claim that
+spline fitting replaces conservative remapping in every setting, but evidence
+identifying when a reusable continuous field representation is an accurate and
+practical coupling primitive.
+\end{abstract}
+
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/method}
+\input{sections/experiments}
+\input{sections/results}
+\input{sections/discussion}
+\input{sections/conclusion}
+
+\section*{Code and data availability}
+\todo{Add repository URL, release/commit identifier, input-data provenance,
+licenses, and archival DOI. State which full experimental outputs can be
+archived and which must be regenerated.}
+
+\section*{Acknowledgments}
+\todo{Funding, facilities, project collaborators, and institutional statements.}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,68 @@
+\section{Introduction}
+\label{sec:introduction}
+
+Regional ocean models can resolve coastlines, bathymetry, and mesoscale processes
+that are impractical to represent uniformly in a global simulation.  A regional
+calculation nevertheless requires boundary or initial data consistent with the
+larger-scale state.  This creates a recurring coupling problem: transfer fields
+from a comparatively coarse global mesh to a finer regional mesh whose topology,
+horizontal geometry, and vertical sampling differ.
+
+Earth-system coupling frameworks such as ESMF, OASIS, the Model Coupling Toolkit,
+and YAC combine communication, scheduling, metadata, and interpolation services
+\citep{hill2004esmf,valcke2012coupling,valcke2013oasis,craig2017oasis,
+larson2005mct,hanke2016yac}.  Their remapping components include nearest-neighbor
+and bilinear interpolation as well as first- and higher-order conservative
+methods.  Conservative overlap methods are especially compelling when exchanged
+fields represent extensive quantities or when long integrations cannot tolerate
+systematic inventory drift \citep{jones1999conservative,ullrich2015part1,
+ullrich2016part2,taylor2024truly}.  No single method, however, optimizes every
+property.  Accuracy, monotonicity, exact conservation, smoothness, setup cost,
+application cost, storage, and support for changing target meshes impose
+different requirements.
+
+This work studies a different formulation of the transfer operation.  Instead of
+constructing only a pairwise source-to-target weight matrix, we fit the source
+samples with a regularized tensor-product spline using multivariate functional
+approximation (\mfa) \citep{peterka2018foundations,peterka2022mfa}.  The fitted
+model is a continuous representation that can be decoded at the cell locations
+of a target mesh.  Its control lattice and polynomial degree expose approximation
+resolution, its positive regularization parameter controls smoothness, and the
+same encoded field may be evaluated at additional point sets without rebuilding
+source--target overlap weights.
+
+Our motivating workflow is one-way coupling from a global \mpas\ ocean state to a
+regional \roms\ calculation.  We compute or ingest an \mpas\ timestep, fit
+temperature and salinity, decode the fields on the finer \roms\ geometry, and use
+the decoded state to initialize approximately ten short \roms\ timesteps.  In
+this use case, model construction and transfer costs may be amortized over the
+regional integration.  The method may also be attractive when multiple regional
+meshes sample the same global state, although that scenario is not required for
+the present paper.
+
+The central question is deliberately practical:
+\emph{under what accuracy, conservation, robustness, and cost requirements is a
+regularized spline representation a viable coupling primitive for fields on
+different ocean meshes?}  We address this through the following questions.
+\begin{enumerate}
+  \item How does remap accuracy converge as the spline control lattice is refined?
+  \item What tradeoffs arise among spline degrees one through four?
+  \item Can a high-fidelity reverse fit make \mpas--\roms--\mpas round-trip error
+        a useful proxy for forward-remap error?
+  \item How do positive regularization strength, domain geometry, and mesh
+        resolution affect error, overshoot, and robustness?
+  \item How well does the transfer preserve area- or volume-weighted inventories,
+        physical bounds, and coastal and bottom structure?
+  \item How do accuracy, setup and application time, memory, and storage compare
+        with established interpolation and conservative-remapping baselines?
+  \item Do short \roms\ integrations initialized from spline-remapped fields
+        remain stable and close to conventionally remapped or reference runs?
+\end{enumerate}
+
+The paper contributes a reproducible experimental protocol, a coverage-aware
+round-trip implementation, and evidence-based guidance rather than asserting
+that unconstrained spline fitting is intrinsically conservative or monotone.
+Section~\ref{sec:background} positions the approach, Section~\ref{sec:method}
+describes the transfer and error protocol, Section~\ref{sec:experiments} defines
+the experiments, and Sections~\ref{sec:results}--\ref{sec:conclusion} report and
+interpret the resulting tradeoffs.

@@ -1,0 +1,93 @@
+\section{Spline-based transfer and round-trip assessment}
+\label{sec:method}
+
+\subsection{Source samples and parameter domain}
+
+Let $\{\boldsymbol{x}_i,f_i\}_{i=1}^{N_s}$ denote active \mpas\ cell-center
+locations and one scalar field.  Temperature and salinity share the same
+locations and are fitted as two components of one science model.  Regional
+physical coordinates are mapped to parameters
+$\boldsymbol{u}_i\in[0,1]^3$.  The horizontal map is constructed in a
+deterministic local plane for the selected region; the third coordinate
+represents depth.  \todo{Document the exact horizontal projection and
+normalization equations, vertical parameter map, units, and knot-placement
+policy from the implementation.}
+
+\subsection{Regularized tensor-product spline}
+
+For degree vector $\boldsymbol{p}=(p_1,p_2,p_3)$ and control lattice
+$n_1\times n_2\times n_3$, the approximation has the form
+\begin{equation}
+ \widehat f(\boldsymbol{u}) =
+ \sum_{j_1=1}^{n_1}\sum_{j_2=1}^{n_2}\sum_{j_3=1}^{n_3}
+ c_{j_1j_2j_3}
+ B_{j_1,p_1}(u_1)B_{j_2,p_2}(u_2)B_{j_3,p_3}(u_3),
+\end{equation}
+where $B_{j,p}$ are B-spline basis functions and $c$ are control
+coefficients.  Coefficients minimize a regularized least-squares objective,
+\begin{equation}
+ \boldsymbol{c}^{*} =
+ \arg\min_{\boldsymbol{c}}\left[
+ \sum_{i=1}^{N_s} w_i
+   \bigl(\widehat f(\boldsymbol{u}_i)-f_i\bigr)^2
+ + \lambda\,\mathcal{R}(\widehat f)\right],
+ \qquad \lambda>0 ,
+\end{equation}
+where $\mathcal{R}$ penalizes spline derivatives.
+\todo{Specify whether the production runs penalize second derivatives only,
+the precise discrete penalty, and whether $w_i$ is uniform or volume based.}
+All experiments use strictly positive $\lambda$; regularization sensitivity is
+studied without introducing a separate ``unregularized'' branch.
+
+\subsection{Forward transfer}
+
+The source subset includes \mpas\ cells intersecting the regional extent plus a
+one-ring halo used for fitting.  After encoding, the science model is evaluated
+at every active wet \roms\ three-dimensional location.  Decoding is independent
+for each requested target coordinate, so the output has the target mesh's
+sampling but the spline model's resolved information.  Masked \roms\ cells do
+not contribute target samples.
+
+\subsection{Coverage-aware remap loop}
+
+The forward-decoded values on \roms\ are fitted by a second, normally
+higher-resolution \mfa\ model.  That model is decoded at the exact active \mpas\
+cell centroids used by the forward fit.  A source point contributes to headline
+round-trip metrics only if:
+\begin{enumerate}
+  \item its cell is not a fitting halo;
+  \item the projected \mpas\ polygon is fully covered, within numerical
+        tolerance, by the union of wet \roms\ polygons; and
+  \item its depth lies in the intersection of sampled vertical ranges of all wet
+        \roms\ profiles having positive-area overlap with that polygon.
+\end{enumerate}
+This conservative eligibility rule excludes partial coast cells, wet-mask holes,
+and levels unsupported over the complete source cell.  Coverage class,
+coverage fraction, and per-level eligibility remain in the output for diagnosis.
+
+For eligible points $\mathcal{E}$, the signed error is
+$e_i=\widehat f_{\mathrm{back}}(\boldsymbol{x}_i)-f_i$.  We report bias,
+root-mean-square error, maximum absolute error, normalized RMSE, selected
+percentiles, and per-level summaries.  If $F$ denotes the forward map and $R$
+the reverse approximation, the measured error is
+\begin{equation}
+ R(F(f))-f = \bigl[R(F(f))-F(f)\bigr] + \bigl[F(f)-f\bigr],
+\end{equation}
+where the notation suppresses evaluation on different meshes.  Consequently,
+round-trip error represents forward error only after reverse-fit convergence
+shows the first term to be negligible at the reporting scale.  We test this
+condition rather than assume it.
+
+\subsection{Conservation, bounds, and coupling diagnostics}
+
+Pointwise accuracy does not imply conservation.  For each tracer we compare
+area- or volume-weighted means and inventories over a geometrically common
+region.  We also measure new extrema, the fraction and magnitude of values
+outside the admissible source/reference range, and errors in coastal, interior,
+surface, and bottom subsets.  \todo{Define the common control volumes used for
+inventory comparison; cell-center sums on unlike grids are not sufficient.}
+
+For the coupling experiment, the remapped fields initialize \roms\ and are
+integrated for a small fixed number of steps.  Diagnostics distinguish initial
+transfer error from subsequent model divergence and include stability, tracer
+inventories, field differences, and relevant \roms\ solver warnings.

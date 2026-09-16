@@ -1,0 +1,56 @@
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{When a spline representation may be attractive}
+
+The method is most compelling if the experiments show that one moderate-size
+model provides adequate accuracy across target meshes, decodes cheaply relative
+to regional integration, and supplies useful smoothness without unacceptable
+inventory drift or extrema.  Unlike a matrix tied to one source--target pair,
+the continuous representation can be queried at new points and may support
+analysis, visualization, or multiple regional targets.  Shared basis construction
+for multiple fields and reuse over several \roms\ steps may further amortize
+setup.
+
+These are workflow advantages, not automatic numerical guarantees.  A
+conservative sparse matrix may remain smaller or faster for a fixed mesh pair
+and repeated exchanges.  If exact conservation or local monotonicity is a hard
+requirement, the present unconstrained regularized fit should not be substituted
+without an additional constraint or correction whose effects are independently
+evaluated.
+
+\subsection{Interpreting the round trip}
+
+A small round-trip error is persuasive only after reverse convergence.  Two
+inaccurate maps can cancel, while a reverse approximation can also inflate an
+otherwise accurate forward result.  Plateau tests, direct withheld-sample tests,
+and spatial inspection are therefore part of the validation.  The round trip is
+especially valuable where a direct truth field at \roms\ locations is unavailable,
+but it should be described as a proxy with quantified reverse sensitivity.
+
+\subsection{Expected limitations}
+
+Tensor-product splines impose a structured parameter space on irregular
+three-dimensional samples.  Strongly nonrectangular masks, narrow coastlines,
+disconnected wet regions, sharp fronts, and steep bathymetry may be difficult to
+represent without excess controls or domain decomposition.  Smooth high-degree
+bases may overshoot.  Positive regularization can suppress oscillation but can
+also damp scientifically important gradients.  The present study transfers
+scalar temperature and salinity; vector fields require coordinate-basis
+transformations, and fluxes require conservation treatment.  Wetting/drying,
+time interpolation, two-way feedback, and production coupler communication are
+outside the current scope.
+
+\subsection{Threats to validity}
+
+The source state is not an analytic truth, and the \mpas\ and \roms\ samples may
+represent different discrete averages rather than values of one continuous
+function.  Errors can arise from coordinate projection, vertical-coordinate
+interpretation, masks, and coverage rules as well as spline approximation.
+Results from three regions and two tracers cannot establish universal behavior.
+For these reasons we report geometry and eligibility explicitly, compare several
+method classes, and avoid extrapolating the short \roms\ experiment to climate
+skill.
+
+\todo{Revise this section after the results: state concrete operating regimes,
+failure modes, and recommended default settings.}

@@ -1,0 +1,133 @@
+\section{Experimental design}
+\label{sec:experiments}
+
+\subsection{Data sets}
+
+The study uses three regional families.  The Bay of Bengal case contains coastal
+masking and substantial vertical variation and serves as the canonical
+development case.  Niskine is smaller and entirely wet in the current export,
+providing a contrasting localized domain.  Four files named
+\texttt{GulfStream\_grid0.h5m} through \texttt{GulfStream\_grid3.h5m} provide
+increasing resolution in a strong-gradient current region.
+\todo{The scientific plan calls this the ``Jet Stream'' data set, whereas the
+repository calls it ``GulfStream.'' Confirm the intended name, physical system,
+ordering of resolutions, provenance, and whether the four meshes vary source,
+target, or both.}
+
+For every case we will tabulate geographic extent, horizontal cell counts and
+spacing statistics, wet fraction, vertical levels and spacing, fields, units,
+time stamp, and source provenance.  All configurations use positive
+regularization and record code revision, executable and input hashes, thread
+count, settings, timings, and output hashes.
+
+\subsection{Research questions and experiments}
+
+\paragraph{E1: Forward control-lattice convergence.}
+At fixed degree two and an initially fixed regularization strength, vary
+$(n_1,n_2,n_3)$ from visibly under-resolved to a regime in which error ceases to
+improve materially.  Include isotropic lattices for interpretability and
+anisotropic lattices reflecting horizontal and vertical sample density.
+Measure eligible-point bias, RMSE, normalized RMSE, median/95th/99th absolute
+error, maximum error, per-level error, boundary/interior error, inventory change,
+bounds violations, model size, encode time, decode throughput, and peak memory.
+\todo{Choose lattice values after a short pilot; suggested isotropic starting
+set: 7, 11, 17, 25, and 35 controls per dimension, subject to
+$n_d>p_d$ and memory limits.}
+
+\paragraph{E2: Reverse-fidelity convergence.}
+For representative forward configurations, hold the forward model fixed and
+increase the reverse lattice and, if needed, adjust reverse regularization.
+Identify a plateau in every headline metric, not only aggregate RMSE.  Confirm
+the proxy with a direct forward-error test on withheld \mpas\ samples or an
+independent high-fidelity field where available.  Report the residual sensitivity
+to reverse settings as uncertainty in the round-trip estimate.
+
+\paragraph{E3: Degree comparison.}
+Compare degrees 1, 2, 3, and 4 using both (a) the same control lattice and (b)
+approximately matched numbers of coefficients or serialized model size.  Repeat
+at one moderate and one high model resolution.  Report accuracy, extrema,
+overshoot/undershoot, conditioning or fit failures, setup time, and decode time.
+The comparison is designed to reveal a tradeoff rather than presume that higher
+degree is better.
+
+\paragraph{E4: Positive-regularization sensitivity.}
+At fixed degree and lattice, sweep $\lambda$ on a logarithmic scale, provisionally
+$10^{-3},10^{-2},10^{-1},1,$ and $10$, after checking the implementation's
+scaling.  Assess the bias--smoothness tradeoff, outliers, bounds, spatial error
+structure, and numerical robustness.  Select a policy on a tuning subset and
+evaluate it unchanged on other domains to avoid per-case overfitting.
+
+\paragraph{E5: Domain transfer.}
+Repeat a compact subset of E1--E4 on Bay of Bengal, Niskine, and Gulf/Jet Stream.
+Compare normalized errors and feature-conditioned errors rather than only raw
+temperature and salinity units.  Determine whether a configuration selected on
+one domain transfers to domains with different masks and gradients.
+
+\paragraph{E6: Four-mesh resolution study.}
+Use the four Gulf/Jet Stream meshes to plot error versus representative mesh
+spacing and cell count.  Separate source refinement from target refinement if
+the data permit.  Measure the control-point count needed to reach fixed accuracy,
+decode-cost scaling, and the point at which error saturates at source-field
+information content.  Keep the physical field, mask policy, and comparison
+region consistent across resolutions.
+
+\paragraph{E7: Conservation and physical admissibility.}
+For all headline configurations, report area/volume-weighted tracer inventory
+change, mean change, new extrema, out-of-range fraction, and violation magnitude.
+Stratify results by surface/deep, coast/interior, and low/high-gradient regions.
+If a conservative correction is introduced, report its effect separately and do
+not attribute the correction's guarantee to the unconstrained spline fit.
+
+\paragraph{E8: Conventional baselines.}
+Include at least a first-order conservative baseline from ESMF/SCRIP or the
+project's existing coupling stack and a simple bilinear/nearest baseline where
+geometrically meaningful.  If feasible, add a higher-order method such as
+TempestRemap.  Compare setup cost, repeated application cost, weight/model
+storage, pointwise accuracy, inventories, bounds, and the ability to serve a
+different target mesh.  Use identical masks, common regions, and vertical
+policies.
+
+\paragraph{E9: Short ROMS trajectory.}
+Initialize \roms\ from selected \mfa\ and conventional-baseline remaps and run
+approximately ten identical short timesteps.  Include a high-fidelity or native
+reference initialization if one exists.  Check startup stability and compare
+temperature, salinity, sea-surface height, inventories, and field norms at each
+step.  Measure total coupling overhead and its amortized fraction of runtime.
+This experiment supports a claim about practical initialization, not long-term
+forecast skill.
+
+\paragraph{E10: Reuse and amortization.}
+Measure fitting once and decoding onto one versus several target meshes, and
+compare with weight-generation/application costs for conventional methods.
+Report break-even counts for (i) multiple fields sharing a basis, (ii) multiple
+regional targets, and (iii) approximately ten regional timesteps.  State clearly
+which costs recur each coupling exchange.
+
+\subsection{Statistical and reporting protocol}
+
+Configurations are fixed before producing headline comparisons.  Repeated timing
+runs report median and range after a warm-up; numerical metrics are expected to
+be deterministic and are checked through output hashes.  Spatial maps accompany
+aggregates so localized coastal and bathymetric artifacts remain visible.
+Results tables include units, eligible sample counts, and the exact normalization.
+No excluded or masked values enter a metric silently.
+
+\begin{table}[t]
+\centering
+\caption{Planned minimum experiment matrix. ``Compact'' means settings selected
+from the Bay of Bengal pilot rather than a complete Cartesian sweep.}
+\label{tab:matrix}
+\begin{tabularx}{\linewidth}{@{}l l l X@{}}
+\toprule
+Experiment & Domains & Main factors & Required comparisons \\
+\midrule
+Control convergence & all & control lattice & error, bounds, inventory, cost \\
+Reverse convergence & BoB + one other & reverse lattice, $\lambda_r$ & plateau/direct check \\
+Degree & BoB + Gulf/Jet & $p=1,2,3,4$ & fixed lattice and fixed size \\
+Regularization & BoB + compact transfer & $\lambda>0$ & smoothness/robustness \\
+Mesh resolution & four Gulf/Jet meshes & mesh spacing & accuracy/cost scaling \\
+Baseline & BoB + Gulf/Jet & MFA, conservative, simple & quality and lifecycle cost \\
+ROMS trajectory & at least BoB & initialization method & 0--10 steps \\
+\bottomrule
+\end{tabularx}
+\end{table}

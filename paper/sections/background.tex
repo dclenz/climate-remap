@@ -1,0 +1,55 @@
+\section{Models and remapping context}
+\label{sec:background}
+
+\subsection{MPAS and ROMS}
+
+\mpas\ uses unstructured Voronoi meshes and supports variable resolution,
+providing a natural global source for regional studies
+\citep{ringler2010cgrid,skamarock2012mpas,ringler2013multiresolution}.  In the
+present application, active three-dimensional cell-center samples provide
+temperature and salinity, with layer locations inferred from sea-surface height
+and layer thickness.  \roms\ is a free-surface, terrain-following regional ocean
+model \citep{shchepetkin2005roms}.  Its structured horizontal geometry, wet/dry
+mask, bathymetry, and vertical coordinates differ from those of \mpas.  These
+differences make the transfer more than a simple array resampling operation.
+
+\subsection{Coupling and conventional remapping}
+
+Modern couplers manage field exchange between independently decomposed model
+components and typically offer multiple interpolation operators
+\citep{valcke2012coupling,hanke2016yac}.  A commonly used conservative approach
+computes intersections between source and target cells and constructs sparse
+weights that preserve an integral under stated geometric and masking assumptions
+\citep{jones1999conservative}.  Higher-order schemes augment overlaps with local
+reconstruction and may add consistency or monotonicity constraints
+\citep{margolin2003sign,ullrich2009gecore,ullrich2015part1,ullrich2016part2}.
+Finite-element projection and common-refinement methods provide related transfer
+operators on nonmatching meshes \citep{farrell2009supermesh,mahadevan2020moab}.
+
+These methods set a demanding baseline.  Pairwise weight matrices can be applied
+cheaply to many fields or timesteps after setup, and conservative variants
+provide guarantees that an unconstrained regression does not.  The hypothesized
+advantage of \mfa\ lies elsewhere: a compact, smooth, continuous representation;
+direct evaluation at arbitrary points; explicit approximation controls; and
+potential reuse across target meshes and downstream analysis.  The experiments
+must therefore compare properties and workflows, not only pointwise error.
+
+\subsection{Multivariate functional approximation}
+
+\mfa\ models scientific data with multivariate tensor-product B-splines or NURBS
+\citep{peterka2018foundations,peterka2022mfa}.  Domain decomposition permits
+parallel model construction, while the fitted coefficients replace the original
+sample values as the function representation.  This study uses one regional
+parameter domain and regularized fitting.  Geometry and science variables are
+represented separately; known target geometry is retained exactly while spline
+decoding supplies temperature and salinity.
+
+\subsection{Evaluation principles}
+
+Remapping quality is multidimensional.  The MIRA protocol emphasizes properties
+such as consistency, conservation, monotonicity, accuracy, and computational
+performance \citep{mahadevan2022mira}.  We adapt these principles to an
+initial-condition transfer between \mpas\ and \roms.  In particular, we report
+pointwise and distributional error separately from inventory error and bounds
+violations.  A round trip is treated as a diagnostic composition of two
+approximations, not automatically as ground truth for the forward map.
