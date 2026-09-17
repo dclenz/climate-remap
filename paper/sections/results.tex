@@ -5,39 +5,68 @@
 
 The current implementation completes a coverage-aware \mpas--\roms--\mpas loop
 for temperature and salinity and records complete profiles and per-level error
-fields.  In the regularized Bay of Bengal reference configuration (degree two,
+fields.  In the regularized Bay of Bengal validation configuration (degree two,
 $11^3$ forward controls, $17^3$ reverse controls, and regularization strength
 one on each leg), 210,667 \mpas\ points satisfy the horizontal and vertical
-eligibility rules.  The preliminary round-trip metrics are shown in
-Table~\ref{tab:preliminary}.  These values establish an engineering baseline;
-they do not yet establish forward-error dominance, conservation, or superiority
-to another remapper.
+eligibility rules.  Table~\ref{tab:preliminary} distinguishes a historical
+result from a candidate produced after an update to the MFA dependency.  The
+historical run predates complete provenance; the current run is reproducible
+but awaits the reverse-fidelity study.  Neither result yet establishes
+forward-error dominance, conservation, or superiority to another remapper.
 
 \begin{table}[ht]
 \centering
-\caption{Preliminary regularized Bay of Bengal round-trip reference. Units follow
-the source data and must be confirmed before publication.}
+\caption{Preliminary regularized Bay of Bengal round-trip results before and
+after the MFA dependency update. Units follow the source data and must be
+confirmed before publication.}
 \label{tab:preliminary}
-\begin{tabular}{lrrr}
+\begin{tabular}{llrrr}
 \toprule
-Field & Bias & RMSE & Maximum absolute error \\
+Version & Field & Bias & RMSE & Maximum absolute error \\
 \midrule
-Temperature & $-9.15246\times 10^{-5}$ & 0.0156697 & 0.344090 \\
-Salinity    &  $1.39794\times 10^{-5}$ & 0.0149425 & 0.238295 \\
+Historical & Temperature & $-9.15246\times 10^{-5}$ & 0.0156697 & 0.344090 \\
+Historical & Salinity    &  $1.39794\times 10^{-5}$ & 0.0149425 & 0.238295 \\
+Current candidate & Temperature & $-1.03402\times 10^{-3}$ & 0.197492 & 1.37824 \\
+Current candidate & Salinity    &  $6.84027\times 10^{-5}$ & 0.0879304 & 0.682583 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Approximation convergence}
-\resultsneeded
+
+A forward-only Bay of Bengal pilot evaluated degree-two models with
+regularization strength one.  The source diagnostic contains 328,264 active
+samples from 6,396 core MPAS-Ocean cells, excluding the fitting halo.  Target
+comparisons contain 6,892,100 decoded values per tracer on 68,921 wet ROMS
+cells.  Source reconstruction is an in-sample diagnostic, and differences
+between successive target fields measure resolution sensitivity rather than
+error against independent truth.
+
+Source RMSE decreased monotonically from 0.5603 to 0.01352 for temperature and
+from 0.1415 to 0.00994 for salinity as the isotropic lattice increased from
+$7^3$ to $45^3$.  Between the final two lattices, the target-field RMSE was
+0.0602\% of the reference range for temperature and 0.2887\% for salinity.
+Encoding nevertheless increased from 43.1~s at $35^3$ to 151.0~s at $45^3$.
+We therefore use $35^3$ as the provisional accuracy-study baseline and $25^3$
+for less expensive exploratory runs.
+
+Directional refinements show greater sensitivity to horizontal resolution in
+this regime.  Relative to the $45^3$ field, $35{\times}35{\times}25$ gives
+normalized target-field differences of 0.0776\% for temperature and 0.372\%
+for salinity, whereas $25{\times}25{\times}35$ gives 0.1086\% and 0.4567\%.
+This result motivates later optimization of anisotropic lattices, but does not
+replace the isotropic baseline before tests of independent accuracy,
+conservation, and downstream ROMS behavior.
 
 \begin{figure}[ht]
 \centering
 \fbox{\parbox[c][1.4in][c]{0.88\linewidth}{\centering
 Placeholder: RMSE, 99th-percentile error, inventory error, and model size versus
 forward control-point count, with one panel per field/domain.}}
-\caption{Forward control-lattice convergence after reverse-fidelity convergence
-has been demonstrated.}
+\caption{Forward-only control-lattice convergence measured through source
+reconstruction and changes in the decoded wet-ROMS field.  \todo{Replace the
+placeholder with the completed pilot plot, then add round-trip results after
+E2.}}
 \label{fig:control-convergence}
 \end{figure}
 

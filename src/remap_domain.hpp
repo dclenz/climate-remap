@@ -284,6 +284,7 @@ class RemapDomain
     const moab::Range& selectedSourceElements() const { return selectedSourceElements_; }
     const std::vector<int>& sourceElementLevels() const { return sourceElementLevels_; }
     const std::vector<std::vector<int>>& sourceCellIDs() const { return sourceCellIDs_; }
+    const std::vector<char>& sourceElementIsCore() const { return sourceElementIsCore_; }
     const std::vector<T>& sourceCoverageFractions() const { return sourceCoverageFractions_; }
     const std::vector<int>& sourceCoverageClasses() const { return sourceCoverageClasses_; }
     const std::vector<char>& sourcePointEligible() const { return sourcePointEligible_; }

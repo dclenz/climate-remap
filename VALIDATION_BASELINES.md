@@ -8,14 +8,21 @@ salinity, and regularization strength `1` on both legs.
 
 ## Known Results
 
-| Baseline | Forward / reverse regularization | Eligible points | Temperature bias | Temperature RMSE | Temperature max abs. | Salinity bias | Salinity RMSE | Salinity max abs. |
+| Result | Forward / reverse regularization | Eligible points | Temperature bias | Temperature RMSE | Temperature max abs. | Salinity bias | Salinity RMSE | Salinity max abs. |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Reference | `1 / 1` | 210,667 | -0.0000915246 | 0.0156696743 | 0.344090204 | 0.0000139794 | 0.0149424929 | 0.238294726 |
+| Historical, before the MFA dependency update | `1 / 1` | 210,667 | -0.0000915246 | 0.0156696743 | 0.344090204 | 0.0000139794 | 0.0149424929 | 0.238294726 |
+| Current development candidate, 2026-09-17 | `1 / 1` | 210,667 | -0.00103402 | 0.197492 | 1.37824 | 0.0000684027 | 0.0879304 | 0.682583 |
 
 The old flat `runs/` artifacts predated machine-readable provenance and were removed.
 The table preserves their regularized summary as a historical reference, not a
-fully reproducible run bundle. Future accepted results should be backed by a complete
-manifest-bearing run directory.
+fully reproducible run bundle. The current candidate was produced after rebuilding
+the updated MFA develop source. Its manifest-bearing output is
+`runs/forward-study-roundtrip-regression`, which is ignored by Git. The forward
+field is numerically identical to the independently produced 11-cubed field from
+the forward-convergence study, so the new source-reconstruction diagnostic did not
+perturb the forward calculation. The changed round-trip result appears in the
+reverse stage and must be reevaluated in the planned reverse-fidelity study before
+this candidate is promoted to an authoritative baseline.
 
 ## Reproducing A Baseline
 

@@ -47,6 +47,8 @@ struct RoundTripOptions
     int reverseRegularizeFirstAndSecond = 0;
     int verbose = 1;
     bool help = false;
+    int forwardOnly = 0;
+    int serializeForward = 1;
     int geometryDegree = 1;
     int geometryControlPoints = -1;
 };
@@ -69,6 +71,10 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
     options >> opts::Option('c', "geom_nctrl", config.geometryControlPoints, " geometry control points in each dimension");
     options >> opts::Option('x', "verbose", config.verbose, " MFA verbosity (0-2)");
     options >> opts::Option('h', "help", config.help, " show help");
+    options >> opts::Option('f', "forward_only", config.forwardOnly,
+                            " stop after forward remap and source metrics when 1");
+    options >> opts::Option('i', "serialize_forward", config.serializeForward,
+                            " write forward_remap.mfa when 1");
 }
 
 bool validateOptions(const RoundTripOptions& config)
@@ -204,6 +210,8 @@ int main(int argc, char** argv)
 #endif
     fmt::print(stderr, "Variables: {}\n", mfa::print_vec(config.variableNames));
     fmt::print(stderr, "MPAS file: {}\nROMS file: {}\n", config.mpasFile, config.romsFile);
+    fmt::print(stderr, "Forward-only mode: {}\n", config.forwardOnly != 0);
+    fmt::print(stderr, "Serialize forward MFA: {}\n", config.serializeForward != 0);
 
     diy::FileStorage storage("./DIY.XXXXXX");
     diy::Master master(world, 1, -1, &RemapBlock::create, &RemapBlock::destroy,
@@ -235,7 +243,8 @@ int main(int argc, char** argv)
         block->readTargetData<double>(cp, config.romsFile);
         block->readSourceData<double>(cp, config.mpasFile);
         block->readTargetDataFull<double>();
-        block->classifySourceCoverage();
+        if (!config.forwardOnly)
+            block->classifySourceCoverage();
     });
     init_time = MPI_Wtime() - init_time;
 
@@ -244,13 +253,27 @@ int main(int argc, char** argv)
     {
         block->remap(cp, forwardInfo);
         block->writeForwardRemapH5M("forward_remap.h5m");
+        block->writeSourceReconstructionMetrics("source_reconstruction_metrics.csv");
         block->print_model(cp);
     });
     forward_time = MPI_Wtime() - forward_time;
 
-    double forward_serialization_time = MPI_Wtime();
-    diy::io::write_blocks("forward_remap.mfa", world, master);
-    forward_serialization_time = MPI_Wtime() - forward_serialization_time;
+    double forward_serialization_time = 0;
+    if (config.serializeForward)
+    {
+        forward_serialization_time = MPI_Wtime();
+        diy::io::write_blocks("forward_remap.mfa", world, master);
+        forward_serialization_time = MPI_Wtime() - forward_serialization_time;
+    }
+
+    if (config.forwardOnly)
+    {
+        fmt::print(stderr, "Initialization time: {:.3f} s\n", init_time);
+        fmt::print(stderr, "Forward remap and H5M time: {:.3f} s\n", forward_time);
+        fmt::print(stderr, "Forward MFA serialization time: {:.3f} s\n",
+                   forward_serialization_time);
+        return 0;
+    }
 
     double reverse_time = MPI_Wtime();
     master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink&)

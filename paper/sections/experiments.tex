@@ -27,9 +27,13 @@ anisotropic lattices reflecting horizontal and vertical sample density.
 Measure eligible-point bias, RMSE, normalized RMSE, median/95th/99th absolute
 error, maximum error, per-level error, boundary/interior error, inventory change,
 bounds violations, model size, encode time, decode throughput, and peak memory.
-\todo{Choose lattice values after a short pilot; suggested isotropic starting
-set: 7, 11, 17, 25, and 35 controls per dimension, subject to
-$n_d>p_d$ and memory limits.}
+The completed Bay of Bengal pilot uses isotropic lattices of 7, 11, 17, 25, 35,
+and 45 controls per dimension, followed by directional refinements around
+$25^3$.  It evaluates in-sample source reconstruction and changes between
+successively refined fields on wet ROMS cells without relying on the reverse
+model.  The pilot selects $35^3$ as the provisional accuracy-study baseline and
+$25^3$ as a less expensive exploratory setting; Section~\ref{sec:results}
+reports the evidence and limitations.
 
 \paragraph{E2: Reverse-fidelity convergence.}
 For representative forward configurations, hold the forward model fixed and

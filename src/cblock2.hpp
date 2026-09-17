@@ -163,10 +163,12 @@ struct CBlock2 : public BlockBase<T>
         return RemapOutput<T>(
             *remapMeshes, remapDomain->selectedSourceElements(),
             remapDomain->sourceElementLevels(), remapDomain->sourceCellIDs(),
+            remapDomain->sourceElementIsCore(),
             remapDomain->sourceCoverageFractions(), remapDomain->sourceCoverageClasses(),
             remapDomain->sourcePointEligible(), remapDomain->variableNames(), geomDim,
             remapDomain->maximumLevel(), input,
             forwardApproximation ? forwardApproximation : approx,
+            remapModels.sourceReconstruction(),
             remapModels.roundtripApproximation());
     }
 
@@ -174,6 +176,11 @@ struct CBlock2 : public BlockBase<T>
     void writeForwardRemapH5M(const std::string& filename)
     {
         output().writeForwardRemapH5M(filename);
+    }
+
+    void writeSourceReconstructionMetrics(const std::string& filename)
+    {
+        output().writeSourceReconstructionMetrics(filename);
     }
 
     void writeRoundtripResults(const std::string& h5mFilename,

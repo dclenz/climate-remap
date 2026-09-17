@@ -121,6 +121,20 @@ MFA_NUM_THREADS=4 "$MFA_REMAP_PATH/bin/remap_loop" ...
 
 Use `remap_loop --help` for the complete option list.
 
+For a forward-only control-lattice sweep that records source-reconstruction
+metrics and compares fields decoded on wet ROMS cells:
+
+```bash
+source load-env.sh
+MFA_NUM_THREADS=18 scripts/run-forward-convergence.sh \
+  runs/forward-convergence 7 11 17 25 35 45
+```
+
+Each configuration may be isotropic (`25`) or anisotropic (`35x35x25`). The
+runner uses positive regularization, refuses to overwrite non-empty run
+directories, records provenance, and does not serialize MFA models during the
+sweep.
+
 ### Reproducible Canonical Runs
 
 Use the canonical runner to keep numerical settings, source revision, input and
@@ -143,6 +157,8 @@ result and its provenance limitations.
 `remap_loop` writes:
 
 - `forward_remap.h5m`: the ROMS mesh with complete forward-remapped profiles.
+- `source_reconstruction_metrics.csv`: forward-MFA reconstruction diagnostics
+  at all selected and core-only MPAS-Ocean samples.
 - `roundtrip_mpas.h5m`: the selected MPAS mesh with round-trip fields, errors, coverage, and eligibility.
 - `roundtrip_metrics.csv`: overall and per-level bias, RMSE, maxima, and value ranges.
 - `forward_remap.mfa` and `reverse_remap.mfa`: serialized MFA models and point data.

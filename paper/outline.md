@@ -180,11 +180,19 @@ the same settings.
 Primary configuration: degree 2; one fixed positive regularization selected
 before the sweep.
 
-- Pilot isotropic lattice: 7³, 11³, 17³, 25³, 35³ if memory permits.
+- Bay of Bengal pilot completed at regularization strength 1: isotropic
+  7³, 11³, 17³, 25³, 35³, and 45³, plus focused anisotropic refinements.
 - Then test anisotropic controls, since horizontal and vertical data density and
-  smoothness differ. Candidate examples: 17×17×25, 25×25×17, and settings based
-  on physical knot spacing.
-- Use a reverse model already in its convergence plateau.
+  smoothness differ. The pilot tested 17×17×25, 25×25×17, 25×25×35,
+  35×35×25, and 45×45×25.
+- The pilot is forward-only: it combines in-sample source reconstruction with
+  direct comparison of decoded wet-ROMs fields and does not depend on an
+  unvalidated reverse model.
+- Provisional decision: use 35³ for accuracy studies, 25³ for inexpensive
+  exploration, and 45³ only as the current sensitivity reference. Retain
+  17³/25³/35³ as the under-resolved/knee/high forward cases in E2.
+- Detailed settings, results, caveats, and provenance are recorded in
+  `paper/experiments/forward_control_convergence.md`.
 
 Report per field:
 

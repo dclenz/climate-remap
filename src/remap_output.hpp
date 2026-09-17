@@ -27,6 +27,7 @@ class RemapOutput
         const moab::Range& selectedSourceElements,
         const std::vector<int>& sourceElementLevels,
         const std::vector<std::vector<int>>& sourceCellIDs,
+        const std::vector<char>& sourceElementIsCore,
         const std::vector<T>& sourceCoverageFractions,
         const std::vector<int>& sourceCoverageClasses,
         const std::vector<char>& sourcePointEligible,
@@ -35,11 +36,13 @@ class RemapOutput
         int maximumLevel,
         mfa::PointSet<T>* sourceInput,
         mfa::PointSet<T>* forwardApproximation,
+        mfa::PointSet<T>* sourceReconstruction,
         mfa::PointSet<T>* roundtripApproximation) :
         meshes_(meshes),
         selectedSourceElements_(selectedSourceElements),
         sourceElementLevels_(sourceElementLevels),
         sourceCellIDs_(sourceCellIDs),
+        sourceElementIsCore_(sourceElementIsCore),
         sourceCoverageFractions_(sourceCoverageFractions),
         sourceCoverageClasses_(sourceCoverageClasses),
         sourcePointEligible_(sourcePointEligible),
@@ -48,6 +51,7 @@ class RemapOutput
         maximumLevel_(maximumLevel),
         sourceInput_(sourceInput),
         forwardApproximation_(forwardApproximation),
+        sourceReconstruction_(sourceReconstruction),
         roundtripApproximation_(roundtripApproximation)
     {}
 
@@ -145,6 +149,85 @@ class RemapOutput
                          sourceCoverageFractions_.data(), CoverageFractionTagName);
         meshes_.writeTag(Database::Source, classTag, selectedSourceElements_,
                          sourceCoverageClasses_.data(), CoverageClassTagName);
+    }
+
+    void writeSourceReconstructionMetrics(const std::string& filename)
+    {
+        if (!sourceInput_ || !sourceReconstruction_ ||
+            sourceInput_->npts != sourceReconstruction_->npts ||
+            sourceElementIsCore_.size() != selectedSourceElements_.size())
+        {
+            fmt::print(stderr,
+                       "ERROR: Source input, reconstruction, and core classification "
+                       "must be ready before writing source metrics.\n");
+            std::exit(1);
+        }
+
+        std::vector<std::vector<DistributionMetric>> all(
+            variableNames_.size(), std::vector<DistributionMetric>(maximumLevel_ + 1));
+        std::vector<std::vector<DistributionMetric>> core(
+            variableNames_.size(), std::vector<DistributionMetric>(maximumLevel_ + 1));
+
+        for (size_t element = 0; element < sourceElementLevels_.size(); ++element)
+        {
+            for (int level = 0; level < sourceElementLevels_[element]; ++level)
+            {
+                const int point = sourceCellIDs_[element][level];
+                for (int variable = 0; variable < variableNames_.size(); ++variable)
+                {
+                    const T original = sourceInput_->domain(
+                        point, geometryDimension_ + variable);
+                    const T reconstructed = sourceReconstruction_->domain(
+                        point, geometryDimension_ + variable);
+                    updateDistributionMetric(all[variable][0], original, reconstructed);
+                    updateDistributionMetric(all[variable][level + 1], original, reconstructed);
+                    if (sourceElementIsCore_[element])
+                    {
+                        updateDistributionMetric(core[variable][0], original, reconstructed);
+                        updateDistributionMetric(core[variable][level + 1], original, reconstructed);
+                    }
+                }
+            }
+        }
+
+        std::ofstream metrics(filename);
+        if (!metrics)
+        {
+            fmt::print(stderr, "ERROR: Failed to open source metrics file '{}'.\n", filename);
+            std::exit(1);
+        }
+        metrics << "variable,scope,level,count,bias,rmse,nrmse_range,"
+                   "median_absolute_error,p95_absolute_error,p99_absolute_error,"
+                   "max_absolute_error,original_min,original_max,"
+                   "reconstructed_min,reconstructed_max,out_of_range_count,"
+                   "out_of_range_fraction\n";
+        metrics << std::setprecision(17);
+
+        for (int variable = 0; variable < variableNames_.size(); ++variable)
+        {
+            writeDistributionMetric(metrics, variableNames_[variable], "all", "overall",
+                                    all[variable][0]);
+            writeDistributionMetric(metrics, variableNames_[variable], "core", "overall",
+                                    core[variable][0]);
+            for (int level = 0; level < maximumLevel_; ++level)
+            {
+                writeDistributionMetric(metrics, variableNames_[variable], "all",
+                                        std::to_string(level), all[variable][level + 1]);
+                writeDistributionMetric(metrics, variableNames_[variable], "core",
+                                        std::to_string(level), core[variable][level + 1]);
+            }
+            const auto& metric = core[variable][0];
+            fmt::print(stderr,
+                       "Source reconstruction '{}': core count={} bias={} RMSE={} "
+                       "p99_abs={} max_abs={}\n",
+                       variableNames_[variable], metric.count,
+                       metric.sumError / metric.count,
+                       std::sqrt(metric.sumSquaredError / metric.count),
+                       percentile(metric.absoluteErrors, 0.99),
+                       *std::max_element(metric.absoluteErrors.begin(),
+                                         metric.absoluteErrors.end()));
+        }
+        fmt::print(stderr, "Wrote source reconstruction metrics to '{}'.\n", filename);
     }
 
     void writeEligibilityTags(int profileLength, const std::vector<int>& levelEligibility,
@@ -373,6 +456,86 @@ class RemapOutput
         T roundtripMax = std::numeric_limits<T>::lowest();
     };
 
+    struct DistributionMetric
+    {
+        long count = 0;
+        long outOfRangeCount = 0;
+        T sumError = 0;
+        T sumSquaredError = 0;
+        T originalMin = std::numeric_limits<T>::max();
+        T originalMax = std::numeric_limits<T>::lowest();
+        T reconstructedMin = std::numeric_limits<T>::max();
+        T reconstructedMax = std::numeric_limits<T>::lowest();
+        std::vector<T> originals;
+        std::vector<T> reconstructed;
+        std::vector<T> absoluteErrors;
+    };
+
+    static T percentile(std::vector<T> values, T probability)
+    {
+        if (values.empty())
+            return std::numeric_limits<T>::quiet_NaN();
+        std::sort(values.begin(), values.end());
+        const T position = probability * static_cast<T>(values.size() - 1);
+        const size_t lower = static_cast<size_t>(std::floor(position));
+        const size_t upper = std::min(lower + 1, values.size() - 1);
+        return values[lower] + (position - lower) * (values[upper] - values[lower]);
+    }
+
+    static void updateDistributionMetric(DistributionMetric& metric, T original,
+                                         T reconstructed)
+    {
+        if (!std::isfinite(original) || !std::isfinite(reconstructed))
+        {
+            fmt::print(stderr, "ERROR: Non-finite source reconstruction value.\n");
+            std::exit(1);
+        }
+        const T error = reconstructed - original;
+        metric.count++;
+        metric.sumError += error;
+        metric.sumSquaredError += error * error;
+        metric.originalMin = std::min(metric.originalMin, original);
+        metric.originalMax = std::max(metric.originalMax, original);
+        metric.reconstructedMin = std::min(metric.reconstructedMin, reconstructed);
+        metric.reconstructedMax = std::max(metric.reconstructedMax, reconstructed);
+        metric.originals.push_back(original);
+        metric.reconstructed.push_back(reconstructed);
+        metric.absoluteErrors.push_back(std::abs(error));
+    }
+
+    static void finalizeOutOfRange(DistributionMetric& metric)
+    {
+        metric.outOfRangeCount = 0;
+        for (T value : metric.reconstructed)
+        {
+            if (value < metric.originalMin || value > metric.originalMax)
+                metric.outOfRangeCount++;
+        }
+    }
+
+    static void writeDistributionMetric(std::ofstream& output, const std::string& variable,
+                                        const std::string& scope, const std::string& level,
+                                        DistributionMetric& metric)
+    {
+        if (metric.count == 0)
+            return;
+        finalizeOutOfRange(metric);
+        const T range = metric.originalMax - metric.originalMin;
+        const T rmse = std::sqrt(metric.sumSquaredError / metric.count);
+        const T nrmse = range > 0 ? rmse / range : std::numeric_limits<T>::quiet_NaN();
+        output << variable << ',' << scope << ',' << level << ',' << metric.count << ','
+               << metric.sumError / metric.count << ',' << rmse << ',' << nrmse << ','
+               << percentile(metric.absoluteErrors, 0.5) << ','
+               << percentile(metric.absoluteErrors, 0.95) << ','
+               << percentile(metric.absoluteErrors, 0.99) << ','
+               << *std::max_element(metric.absoluteErrors.begin(),
+                                    metric.absoluteErrors.end()) << ','
+               << metric.originalMin << ',' << metric.originalMax << ','
+               << metric.reconstructedMin << ',' << metric.reconstructedMax << ','
+               << metric.outOfRangeCount << ','
+               << static_cast<T>(metric.outOfRangeCount) / metric.count << '\n';
+    }
+
     static void updateMetric(Metric& metric, T original, T roundtrip, int globalId, int level)
     {
         const T error = roundtrip - original;
@@ -396,6 +559,7 @@ class RemapOutput
     const moab::Range& selectedSourceElements_;
     const std::vector<int>& sourceElementLevels_;
     const std::vector<std::vector<int>>& sourceCellIDs_;
+    const std::vector<char>& sourceElementIsCore_;
     const std::vector<T>& sourceCoverageFractions_;
     const std::vector<int>& sourceCoverageClasses_;
     const std::vector<char>& sourcePointEligible_;
@@ -404,6 +568,7 @@ class RemapOutput
     int maximumLevel_;
     mfa::PointSet<T>* sourceInput_;
     mfa::PointSet<T>* forwardApproximation_;
+    mfa::PointSet<T>* sourceReconstruction_;
     mfa::PointSet<T>* roundtripApproximation_;
 };
 

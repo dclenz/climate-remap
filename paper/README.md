@@ -6,6 +6,8 @@ the climate-remap project.
 - `manuscript.tex` is the compilable manuscript driver.
 - `sections/` contains manuscript sections.
 - `outline.md` is the detailed, editable paper and experiment outline.
+- `experiments/` contains detailed protocols, development results, and
+  experiment-specific decisions.
 - `literature_review.tex` is an intentionally informal literature notebook.
 - `references.bib` contains shared bibliography entries.
 

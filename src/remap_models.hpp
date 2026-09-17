@@ -89,7 +89,7 @@ class RemapModels
     std::unique_ptr<mfa::PointSet<T>> applyForward(
         mfa::MFA<T>& forwardMFA, mfa::PointSet<T>& source, mfa::PointSet<T>& target,
         const mfa::MFAInfo& info, int domDim, int geomDim, bool dumpMatrices,
-        const std::vector<T>& sourceLevelMeanHeights, T minHeight, T maxHeight) const
+        const std::vector<T>& sourceLevelMeanHeights, T minHeight, T maxHeight)
     {
         if (domDim == 3)
             applyForwardVerticalKnots(forwardMFA, sourceLevelMeanHeights, minHeight, maxHeight, domDim);
@@ -104,6 +104,16 @@ class RemapModels
         const double encodeStart = MPI_Wtime();
         forwardMFA.FixedEncode(source, info.regularization, info.reg1and2, info.weighted);
         fmt::print(stderr, "Forward MFA encode time: {:.3f} s\n", MPI_Wtime() - encodeStart);
+
+        source_reconstruction = std::make_unique<mfa::PointSet<T>>(
+            source.params, source.model_dims());
+        source_reconstruction->domain.leftCols(geomDim) =
+            source.domain.leftCols(geomDim);
+        const double sourceDecodeStart = MPI_Wtime();
+        for (int varIdx = 0; varIdx < forwardMFA.nvars(); varIdx++)
+            forwardMFA.DecodeVar(varIdx, *source_reconstruction);
+        fmt::print(stderr, "Forward MFA source reconstruction decode time: {:.3f} s\n",
+                   MPI_Wtime() - sourceDecodeStart);
 
         forwardApprox->domain.leftCols(geomDim) = target.domain.leftCols(geomDim);
         const double decodeStart = MPI_Wtime();
@@ -160,6 +170,7 @@ class RemapModels
     }
 
     mfa::MFA<T>* reverseMFA() const { return reverse_mfa.get(); }
+    mfa::PointSet<T>* sourceReconstruction() const { return source_reconstruction.get(); }
     mfa::PointSet<T>* roundtripApproximation() const { return roundtrip_approx.get(); }
 
     std::unique_ptr<mfa::MFA<T>> exchangeReverseMFA(std::unique_ptr<mfa::MFA<T>> model)
@@ -264,6 +275,7 @@ class RemapModels
     }
 
     std::unique_ptr<mfa::MFA<T>> reverse_mfa;
+    std::unique_ptr<mfa::PointSet<T>> source_reconstruction;
     std::unique_ptr<mfa::PointSet<T>> roundtrip_approx;
 };
 
