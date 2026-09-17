@@ -77,6 +77,68 @@ $75{\times}75{\times}45$ as a high-resolution sensitivity setting for all four
 Gulf Stream meshes.  These choices require target-space confirmation once
 vertical coordinates are available.
 
+\subsection{Niskine reverse-fidelity convergence}
+
+Holding the Niskine forward model fixed at
+$25{\times}25{\times}31$, we varied only the degree-two reverse lattice.  Both
+fits used second-derivative regularization of strength one.  The error
+population contains 50,750 active levels from fully covered \mpas\ cells with
+vertical support in every overlapping wet \roms\ profile.
+
+The isotropic sweep approaches a plateau at $35^3$.  Refining the reverse
+lattice from $35^3$ to $45^3$ reduces round-trip RMSE from 0.014261 to 0.014003
+for temperature and from 0.001866 to 0.001844 for salinity, improvements of
+1.8\% and 1.2\%, respectively.  Reverse encode time increases from 14.4 to
+102.8~s.  Tail errors tell a similar but not strictly monotonic story:
+temperature maximum error increases between $25^3$ and $35^3$, while the
+salinity 99th-percentile error changes by only 0.11\% between $35^3$ and
+$45^3$.
+
+Directional tests show that the remaining reverse error is primarily vertical.
+The $25{\times}25{\times}35$ lattice has fewer coefficients yet lower total and
+reverse-proxy errors than $35{\times}35{\times}25$ for both tracers.  Extending
+the vertical branch gives the selected high-fidelity reverse lattice,
+$25{\times}25{\times}55$.  Its temperature and salinity round-trip RMSE values
+are 0.014056 and 0.001855, or 0.175\% and 0.410\% of their eligible-point
+ranges.  Refinement to $25{\times}25{\times}65$ changes those RMSE values by
+only 0.25\% and 0.10\%, slightly upward, while increasing encode time by 41\%.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/niskine_reverse_convergence.pdf}
+\caption{Niskine isotropic reverse-lattice convergence with the forward model
+fixed at $25{\times}25{\times}31$.  Error decreases rapidly through $25^3$,
+then approaches the forward-error floor while encoding cost increases sharply.}
+\label{fig:niskine-reverse-convergence}
+\end{figure}
+
+At eligible source points, the forward reconstruction component has RMSE
+0.014088 for temperature and 0.001852 for salinity.  At the selected
+$25{\times}25{\times}55$ reverse lattice, the additional reverse-proxy
+component is 0.000624 and 0.0000854, respectively---4.43\% and 4.61\% of the
+forward component.  The round-trip metric is therefore forward dominated at
+this reporting scale, although this decomposition cannot rule out correlated
+error or establish accuracy at unsampled \roms\ points.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/niskine_reverse_error_decomposition.pdf}
+\caption{Niskine error decomposition on eligible \mpas\ points.  The horizontal
+line is the fixed in-sample forward reconstruction component.  The reverse
+component measures the additional discrepancy due to sampling the forward
+model on \roms, fitting the reverse model, and decoding back to \mpas.}
+\label{fig:niskine-reverse-decomposition}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\linewidth]{figures/niskine_reverse_error_by_level.pdf}
+\caption{Per-level Niskine round-trip RMSE for representative reverse
+lattices.  The selected anisotropic model reduces the remaining depth-dependent
+reverse sensitivity without the cost of isotropic $45^3$.}
+\label{fig:niskine-reverse-levels}
+\end{figure}
+
 \begin{figure}[ht]
 \centering
 \fbox{\parbox[c][1.4in][c]{0.88\linewidth}{\centering

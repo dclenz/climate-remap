@@ -125,7 +125,8 @@ set -e
         printf 'status=failed\n'
     fi
     for output_name in forward_remap.h5m roundtrip_mpas.h5m roundtrip_metrics.csv \
-                       forward_remap.mfa reverse_remap.mfa run.log; do
+                       error_decomposition_metrics.csv forward_remap.mfa \
+                       reverse_remap.mfa run.log; do
         output_path="${output_dir}/${output_name}"
         if [[ -f "${output_path}" ]]; then
             key="${output_name//[^[:alnum:]]/_}"

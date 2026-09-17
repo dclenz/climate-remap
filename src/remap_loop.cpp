@@ -50,6 +50,7 @@ struct RoundTripOptions
     int forwardOnly = 0;
     int sourceOnly = 0;
     int serializeForward = 1;
+    int serializeReverse = 1;
     int geometryDegree = 1;
     int geometryControlPoints = -1;
 };
@@ -78,6 +79,8 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
                             " fit/reconstruct source samples without target profiles when 1");
     options >> opts::Option('i', "serialize_forward", config.serializeForward,
                             " write forward_remap.mfa when 1");
+    options >> opts::Option('z', "serialize_reverse", config.serializeReverse,
+                            " write reverse_remap.mfa when 1");
 }
 
 bool validateOptions(const RoundTripOptions& config)
@@ -221,6 +224,7 @@ int main(int argc, char** argv)
     fmt::print(stderr, "Forward-only mode: {}\n", config.forwardOnly != 0);
     fmt::print(stderr, "Source-only mode: {}\n", config.sourceOnly != 0);
     fmt::print(stderr, "Serialize forward MFA: {}\n", config.serializeForward != 0);
+    fmt::print(stderr, "Serialize reverse MFA: {}\n", config.serializeReverse != 0);
 
     diy::FileStorage storage("./DIY.XXXXXX");
     diy::Master master(world, 1, -1, &RemapBlock::create, &RemapBlock::destroy,
@@ -294,16 +298,21 @@ int main(int argc, char** argv)
     master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink&)
     {
         block->reverseRemap(reverseInfo);
-        block->writeRoundtripResults("roundtrip_mpas.h5m", "roundtrip_metrics.csv");
+        block->writeRoundtripResults(
+            "roundtrip_mpas.h5m", "roundtrip_metrics.csv",
+            "error_decomposition_metrics.csv");
     });
     reverse_time = MPI_Wtime() - reverse_time;
 
-    master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink&)
-    {
-        block->activateReverseMFAForSerialization();
-    });
     double reverse_serialization_time = MPI_Wtime();
-    diy::io::write_blocks("reverse_remap.mfa", world, master);
+    if (config.serializeReverse)
+    {
+        master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink&)
+        {
+            block->activateReverseMFAForSerialization();
+        });
+        diy::io::write_blocks("reverse_remap.mfa", world, master);
+    }
     reverse_serialization_time = MPI_Wtime() - reverse_serialization_time;
 
     fmt::print(stderr, "Initialization time: {:.3f} s\n", init_time);

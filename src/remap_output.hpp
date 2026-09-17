@@ -244,7 +244,8 @@ class RemapOutput
     }
 
     void writeRoundtripResults(const std::string& h5mFilename,
-                               const std::string& metricsFilename)
+                               const std::string& metricsFilename,
+                               const std::string& decompositionFilename)
     {
         if (!roundtripApproximation_ || !sourceInput_ ||
             sourcePointEligible_.size() != static_cast<size_t>(sourceInput_->npts))
@@ -271,9 +272,9 @@ class RemapOutput
         std::vector<int> sourceGlobalIds = meshes_.template readTag<int>(
             Database::Source, globalIdTag, selectedSourceElements_, 1, "GLOBAL_ID");
 
-        std::vector<Metric> overall(variableNames_.size());
-        std::vector<std::vector<Metric>> perLevel(
-            variableNames_.size(), std::vector<Metric>(maximumLevel_));
+        std::vector<DistributionMetric> overall(variableNames_.size());
+        std::vector<std::vector<DistributionMetric>> perLevel(
+            variableNames_.size(), std::vector<DistributionMetric>(maximumLevel_));
         std::vector<std::vector<T>> roundtripProfiles(
             variableNames_.size(),
             std::vector<T>(selectedSourceElements_.size() * outputProfileLength, nan));
@@ -310,10 +311,12 @@ class RemapOutput
                         const T error = roundtrip - original;
                         signedErrorProfiles[variable][profileIndex] = error;
                         absoluteErrorProfiles[variable][profileIndex] = std::abs(error);
-                        updateMetric(overall[variable], original, roundtrip,
-                                     sourceGlobalIds[elementIndex], level);
-                        updateMetric(perLevel[variable][level], original, roundtrip,
-                                     sourceGlobalIds[elementIndex], level);
+                        updateDistributionMetric(
+                            overall[variable], original, roundtrip,
+                            sourceGlobalIds[elementIndex], level);
+                        updateDistributionMetric(
+                            perLevel[variable][level], original, roundtrip,
+                            sourceGlobalIds[elementIndex], level);
                     }
                 }
             }
@@ -355,20 +358,33 @@ class RemapOutput
             fmt::print(stderr, "ERROR: Failed to open metrics file '{}'.\n", metricsFilename);
             std::exit(1);
         }
-        metrics << "variable,level,count,bias,rmse,max_absolute_error,max_global_id,max_level,"
-                   "original_min,original_max,roundtrip_min,roundtrip_max\n";
+        metrics << "variable,level,count,bias,rmse,nrmse_range,"
+                   "median_absolute_error,p95_absolute_error,p99_absolute_error,"
+                   "max_absolute_error,max_global_id,max_level,"
+                   "original_min,original_max,roundtrip_min,roundtrip_max,"
+                   "out_of_range_count,out_of_range_fraction\n";
         metrics << std::setprecision(17);
         auto writeMetric = [&](const std::string& variable, const std::string& level,
-                               const Metric& metric)
+                               DistributionMetric& metric)
         {
             if (metric.count == 0)
                 return;
+            finalizeOutOfRange(metric);
             const T bias = metric.sumError / metric.count;
             const T rmse = std::sqrt(metric.sumSquaredError / metric.count);
+            const T range = metric.originalMax - metric.originalMin;
+            const T nrmse = range > 0 ? rmse / range :
+                std::numeric_limits<T>::quiet_NaN();
             metrics << variable << ',' << level << ',' << metric.count << ',' << bias << ','
-                    << rmse << ',' << metric.maxAbsoluteError << ',' << metric.maxGlobalId << ','
-                    << metric.maxLevel << ',' << metric.originalMin << ',' << metric.originalMax << ','
-                    << metric.roundtripMin << ',' << metric.roundtripMax << '\n';
+                    << rmse << ',' << nrmse << ','
+                    << percentile(metric.absoluteErrors, 0.5) << ','
+                    << percentile(metric.absoluteErrors, 0.95) << ','
+                    << percentile(metric.absoluteErrors, 0.99) << ','
+                    << metric.maxAbsoluteError << ',' << metric.maxGlobalId << ','
+                    << metric.maxLevel << ',' << metric.originalMin << ','
+                    << metric.originalMax << ',' << metric.reconstructedMin << ','
+                    << metric.reconstructedMax << ',' << metric.outOfRangeCount << ','
+                    << static_cast<T>(metric.outOfRangeCount) / metric.count << '\n';
         };
         for (int variable = 0; variable < variableNames_.size(); variable++)
         {
@@ -376,7 +392,7 @@ class RemapOutput
             for (int level = 0; level < maximumLevel_; level++)
                 writeMetric(variableNames_[variable], std::to_string(level), perLevel[variable][level]);
 
-            const Metric& metric = overall[variable];
+            const DistributionMetric& metric = overall[variable];
             if (metric.count > 0)
             {
                 fmt::print(stderr,
@@ -388,6 +404,76 @@ class RemapOutput
         }
         fmt::print(stderr, "Wrote round-trip fields to '{}' and metrics to '{}'.\n",
                    h5mFilename, metricsFilename);
+
+        if (!sourceReconstruction_ ||
+            sourceReconstruction_->npts != sourceInput_->npts)
+        {
+            fmt::print(stderr,
+                       "ERROR: Source reconstruction must be ready before writing "
+                       "error decomposition metrics.\n");
+            std::exit(1);
+        }
+        std::vector<DistributionMetric> forwardError(variableNames_.size());
+        std::vector<DistributionMetric> reverseProxyError(variableNames_.size());
+        for (int point = 0; point < sourceInput_->npts; ++point)
+        {
+            if (!sourcePointEligible_[point])
+                continue;
+            for (int variable = 0; variable < variableNames_.size(); ++variable)
+            {
+                const T original = sourceInput_->domain(
+                    point, geometryDimension_ + variable);
+                const T forwardReconstruction = sourceReconstruction_->domain(
+                    point, geometryDimension_ + variable);
+                const T roundtrip = roundtripApproximation_->domain(
+                    point, geometryDimension_ + variable);
+                updateDistributionMetric(
+                    forwardError[variable], original, forwardReconstruction);
+                updateDistributionMetric(
+                    reverseProxyError[variable], forwardReconstruction, roundtrip);
+            }
+        }
+
+        std::ofstream decomposition(decompositionFilename);
+        if (!decomposition)
+        {
+            fmt::print(stderr, "ERROR: Failed to open decomposition metrics file '{}'.\n",
+                       decompositionFilename);
+            std::exit(1);
+        }
+        decomposition << "component,variable,count,bias,rmse,nrmse_range,"
+                         "median_absolute_error,p95_absolute_error,p99_absolute_error,"
+                         "max_absolute_error,reference_min,reference_max,"
+                         "approximation_min,approximation_max,out_of_range_count,"
+                         "out_of_range_fraction\n";
+        decomposition << std::setprecision(17);
+        auto writeComponent = [&](const std::string& component,
+                                  const std::string& variable,
+                                  DistributionMetric& metric)
+        {
+            finalizeOutOfRange(metric);
+            const T range = metric.originalMax - metric.originalMin;
+            const T rmse = std::sqrt(metric.sumSquaredError / metric.count);
+            decomposition << component << ',' << variable << ',' << metric.count << ','
+                          << metric.sumError / metric.count << ',' << rmse << ','
+                          << (range > 0 ? rmse / range :
+                              std::numeric_limits<T>::quiet_NaN()) << ','
+                          << percentile(metric.absoluteErrors, 0.5) << ','
+                          << percentile(metric.absoluteErrors, 0.95) << ','
+                          << percentile(metric.absoluteErrors, 0.99) << ','
+                          << metric.maxAbsoluteError << ',' << metric.originalMin << ','
+                          << metric.originalMax << ',' << metric.reconstructedMin << ','
+                          << metric.reconstructedMax << ',' << metric.outOfRangeCount << ','
+                          << static_cast<T>(metric.outOfRangeCount) / metric.count << '\n';
+        };
+        for (int variable = 0; variable < variableNames_.size(); ++variable)
+        {
+            writeComponent("forward", variableNames_[variable], forwardError[variable]);
+            writeComponent(
+                "reverse_proxy", variableNames_[variable], reverseProxyError[variable]);
+        }
+        fmt::print(stderr, "Wrote error decomposition metrics to '{}'.\n",
+                   decompositionFilename);
     }
 
     void writeVTK()
@@ -442,24 +528,13 @@ class RemapOutput
     static constexpr const char* LevelEligibilityTagName = "roundtrip_error_eligible";
     static constexpr const char* CellEligibilityTagName = "roundtrip_error_cell_eligible";
 
-    struct Metric
-    {
-        long count = 0;
-        int maxGlobalId = -1;
-        int maxLevel = -1;
-        T sumError = 0;
-        T sumSquaredError = 0;
-        T maxAbsoluteError = 0;
-        T originalMin = std::numeric_limits<T>::max();
-        T originalMax = std::numeric_limits<T>::lowest();
-        T roundtripMin = std::numeric_limits<T>::max();
-        T roundtripMax = std::numeric_limits<T>::lowest();
-    };
-
     struct DistributionMetric
     {
         long count = 0;
         long outOfRangeCount = 0;
+        int maxGlobalId = -1;
+        int maxLevel = -1;
+        T maxAbsoluteError = 0;
         T sumError = 0;
         T sumSquaredError = 0;
         T originalMin = std::numeric_limits<T>::max();
@@ -483,7 +558,8 @@ class RemapOutput
     }
 
     static void updateDistributionMetric(DistributionMetric& metric, T original,
-                                         T reconstructed)
+                                         T reconstructed, int globalId = -1,
+                                         int level = -1)
     {
         if (!std::isfinite(original) || !std::isfinite(reconstructed))
         {
@@ -501,6 +577,12 @@ class RemapOutput
         metric.originals.push_back(original);
         metric.reconstructed.push_back(reconstructed);
         metric.absoluteErrors.push_back(std::abs(error));
+        if (std::abs(error) >= metric.maxAbsoluteError)
+        {
+            metric.maxAbsoluteError = std::abs(error);
+            metric.maxGlobalId = globalId;
+            metric.maxLevel = level;
+        }
     }
 
     static void finalizeOutOfRange(DistributionMetric& metric)
@@ -534,25 +616,6 @@ class RemapOutput
                << metric.reconstructedMin << ',' << metric.reconstructedMax << ','
                << metric.outOfRangeCount << ','
                << static_cast<T>(metric.outOfRangeCount) / metric.count << '\n';
-    }
-
-    static void updateMetric(Metric& metric, T original, T roundtrip, int globalId, int level)
-    {
-        const T error = roundtrip - original;
-        const T absoluteError = std::abs(error);
-        metric.count++;
-        metric.sumError += error;
-        metric.sumSquaredError += error * error;
-        metric.originalMin = std::min(metric.originalMin, original);
-        metric.originalMax = std::max(metric.originalMax, original);
-        metric.roundtripMin = std::min(metric.roundtripMin, roundtrip);
-        metric.roundtripMax = std::max(metric.roundtripMax, roundtrip);
-        if (absoluteError >= metric.maxAbsoluteError)
-        {
-            metric.maxAbsoluteError = absoluteError;
-            metric.maxGlobalId = globalId;
-            metric.maxLevel = level;
-        }
     }
 
     RemapMeshes<T>& meshes_;

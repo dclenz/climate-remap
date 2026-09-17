@@ -195,9 +195,11 @@ struct CBlock2 : public BlockBase<T>
     }
 
     void writeRoundtripResults(const std::string& h5mFilename,
-                               const std::string& metricsFilename)
+                               const std::string& metricsFilename,
+                               const std::string& decompositionFilename)
     {
-        output().writeRoundtripResults(h5mFilename, metricsFilename);
+        output().writeRoundtripResults(
+            h5mFilename, metricsFilename, decompositionFilename);
     }
 
     void writeVTK()

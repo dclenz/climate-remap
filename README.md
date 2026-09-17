@@ -139,6 +139,21 @@ source without editing the script. For a geometry-only target that lacks
 from the target footprint and reports source reconstruction without decoding or
 writing a target field.
 
+For a reverse-fidelity sweep with the selected Niskine forward model:
+
+```bash
+source load-env.sh
+MFA_NUM_THREADS=18 scripts/run-reverse-convergence.sh \
+    runs/reverse-convergence-niskine-reg1 7 11 17 25 35 45
+```
+
+The reverse runner accepts isotropic or anisotropic controls, records complete
+provenance, disables large MFA serialization by default, compares successive
+round-trip fields, and writes distribution, per-level, and forward/reverse
+error-decomposition metrics. Compile several focused run directories with
+`scripts/compile-reverse-convergence.py`, then generate PDF and PNG figures with
+`scripts/plot-reverse-convergence.py`.
+
 ### Reproducible Canonical Runs
 
 Use the canonical runner to keep numerical settings, source revision, input and
@@ -164,7 +179,10 @@ result and its provenance limitations.
 - `source_reconstruction_metrics.csv`: forward-MFA reconstruction diagnostics
   at all selected and core-only MPAS-Ocean samples.
 - `roundtrip_mpas.h5m`: the selected MPAS mesh with round-trip fields, errors, coverage, and eligibility.
-- `roundtrip_metrics.csv`: overall and per-level bias, RMSE, maxima, and value ranges.
+- `roundtrip_metrics.csv`: overall and per-level bias, RMSE, normalized RMSE,
+  error percentiles, maxima, bounds violations, and value ranges.
+- `error_decomposition_metrics.csv`: forward reconstruction and additional
+  reverse-proxy error components on the exact eligible MPAS-Ocean points.
 - `forward_remap.mfa` and `reverse_remap.mfa`: serialized MFA models and point data.
 
 When invoked through the canonical runner, it also writes `run.log` and

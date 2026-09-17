@@ -231,6 +231,14 @@ monotonic trend.
 Acceptance: a documented reverse setting for which conclusions about forward
 configuration rankings no longer change.
 
+Niskine pilot completed: hold the 25×25×31 forward model fixed and use
+25×25×55 for the high-fidelity reverse leg. The reverse-proxy RMSE is less than
+5% of the in-sample forward reconstruction RMSE for both tracers, and
+25×25×65 does not improve the total loop metric. Use 25×25×45 for cheaper
+exploratory work where an approximately 10% reverse-to-forward component ratio
+is acceptable. Detailed results are in
+`paper/experiments/reverse_fidelity_niskine.md`.
+
 ### E3. Degree 1–4
 
 Two fairness views are needed:
