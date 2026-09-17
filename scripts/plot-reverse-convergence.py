@@ -55,15 +55,16 @@ def main():
 
     summary_rows = read_csv(root / "niskine_reverse_fidelity_results.csv")
     summary = grouped(summary_rows)
-    fig, axes = plt.subplots(2, 2, figsize=(7.2, 5.4), sharex=True)
     metrics = [
-        ("nrmse_range", "Range-normalized RMSE"),
-        ("p99_absolute_error", "99th-percentile absolute error"),
-        ("max_absolute_error", "Maximum absolute error"),
-        ("reverse_encode_seconds", "Reverse encode time (s)"),
+        ("nrmse_range", "Range-normalized RMSE", "niskine_reverse_normalized_rmse"),
+        ("p99_absolute_error", "99th-percentile absolute error",
+         "niskine_reverse_p99_error"),
+        ("max_absolute_error", "Maximum absolute error", "niskine_reverse_max_error"),
+        ("reverse_encode_seconds", "Reverse encode time (s)",
+         "niskine_reverse_encode_time"),
     ]
-    selected_sites = None
-    for axis, (metric, label) in zip(axes.flat, metrics):
+    for metric, label, filename in metrics:
+        fig, axis = plt.subplots(figsize=(4.8, 3.4))
         for field, rows in summary.items():
             rows = [row for row in rows if row["family"] == "isotropic"]
             rows.sort(key=lambda row: int(row["control_sites"]))
@@ -72,25 +73,20 @@ def main():
                 [float(row[metric]) for row in rows],
                 marker=MARKERS[field], color=COLORS[field], label=field,
             )
-        vertical = [
-            row for row in summary["Temperature"]
-            if row["controls"] == "25x25x55"
-        ]
-        if vertical:
-            selected_sites = int(vertical[0]["control_sites"])
         axis.set_xscale("log")
         axis.set_yscale("log")
+        axis.set_xlabel("# Reverse Control Points")
         axis.set_ylabel(label)
-        if selected_sites:
-            axis.axvline(selected_sites, color="0.45", ls="--", lw=1)
-    for axis in axes[-1]:
-        axis.set_xlabel("Reverse control sites")
-    axes[0, 0].legend(frameon=False)
-    fig.suptitle("Niskine reverse-fidelity convergence")
-    fig.tight_layout()
-    save(fig, output / "niskine_reverse_convergence")
+        axis.set_title("Niskine reverse-fidelity convergence")
+        axis.legend(frameon=False)
+        fig.tight_layout()
+        save(fig, output / filename)
 
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.8), sharex=True)
+    selected_sites = next(
+        int(row["control_sites"]) for row in summary["Temperature"]
+        if row["controls"] == "25x25x55"
+    )
     for axis, field in zip(axes, ("Temperature", "Salinity")):
         rows = summary[field]
         forward_level = float(rows[0]["forward_component_nrmse_range"])
