@@ -19,6 +19,5 @@ The PDFs and LaTeX auxiliary files are ignored. The source files are intended to
 be version controlled.
 
 Several items are deliberately marked `AUTHOR TODO` or `RESULTS TO BE COMPLETED`.
-Most importantly, the intended “Jet Stream” experiment currently corresponds to
-repository files named `GulfStream_grid0.h5m` through `GulfStream_grid3.h5m`.
-Confirm the scientific name and provenance before submission.
+The Gulf Stream experiment uses repository files named `GulfStream_grid0.h5m`
+through `GulfStream_grid3.h5m`; confirm their provenance before submission.

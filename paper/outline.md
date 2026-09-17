@@ -1,60 +1,49 @@
 # Paper outline and experiment plan
 
-Working title: **Spline-Based Remapping for One-Way Coupling Between Global and
-Regional Ocean Models**
-
-Status: planning draft. The implementation supports a regularized, coverage-aware
-MPAS → ROMS → MPAS loop for temperature and salinity. Most scientific experiments,
-the conventional baseline, and ROMS trajectory comparison remain to be done.
+Working title: **Spline-Based Remapping for Ocean Climate Simulation**
 
 ## The paper's claim
 
-The strongest defensible claim is conditional:
+Hypothesis:
 
 > A regularized MFA spline can be a viable and useful coupling representation
 > when it provides controllable field accuracy, acceptable conservation and
 > bounds behavior, efficient evaluation, and reuse across target point sets.
 
-The paper should not claim that unconstrained spline fitting is inherently
-conservative or monotone, nor that a small round-trip RMSE proves an accurate
-forward transfer. Those are the two most likely reviewer objections.
+Not claiming:
 
-The novelty is the *representation and workflow*: fit a continuous model of the
-source state, decode it on a geometrically different target, and potentially
-reuse the same model for multiple targets or downstream tasks. The comparison
-with a remapping matrix should include the lifecycle of each method: setup,
+* spline fitting is inherently
+conservative or monotone
+* a small round-trip RMSE proves an accurate
+forward transfer. 
+
+Novelty: *Representation and workflow*
+* fit a continuous model of the source state, decode it on a geometrically different target, and 
+* potentially reuse the same model for multiple targets or downstream tasks. 
+
+The comparison with a remapping matrix should include the lifecycle of each method: setup,
 storage, repeated application, target changes, and scientific properties.
 
 ## Research questions
 
-1. Can a positively regularized tensor-product spline fitted to coarse MPAS
+1. Can a  (regularized) spline fit to coarse MPAS
    temperature and salinity initialize a finer ROMS mesh with acceptably small
    field error?
-2. How do error and cost change with horizontal and vertical control-lattice
-   resolution?
-3. What tradeoffs do spline degrees 1, 2, 3, and 4 make among accuracy,
-   smoothness, overshoot, robustness, and cost?
-4. At what reverse-model resolution does MPAS → ROMS → MPAS error become
-   insensitive to the reverse fit?
-5. Does the round-trip proxy agree with a direct withheld-sample or independent
-   reference test?
-6. How sensitive is the method to positive regularization strength?
-7. Are results stable across Bay of Bengal, Niskine, and the strong-gradient
-   Gulf/Jet Stream region?
+2. How do accuracy and computational cost change with horizontal and vertical control-lattice resolution?
+3. What tradeoffs does spline degree (for 1<=p<=4) make among accuracy, overshoot, robustness, and cost?
+4. Appropriateness of round trip error metric:  
+    a. At what reverse-model resolution does MPAS → ROMS → MPAS error become insensitive to the reverse fit?  
+    b.  Does the round-trip proxy agree with a direct withheld-sample or independent reference test?
+5. Ablation study on regularization strength
+7. Are results stable across Bay of Bengal, Niskine, and the strong-gradient Gulf Stream region?
 8. How does behavior change across the four increasing-resolution meshes?
 9. What happens to tracer inventories, extrema, coastal values, and deep values?
-10. How does MFA compare with a conventional conservative remapper and a simple
-    interpolation baseline?
-11. Do MFA-remapped initial conditions produce a stable, acceptably close ROMS
-    trajectory over roughly ten short timesteps?
-12. When do model construction and decoding amortize relative to simulation and
-    conventional weight construction/application?
+10. How does MFA compare with a conventional conservative remapper and a simple interpolation baseline?
+11. Do MFA-remapped initial conditions produce a stable, acceptably close ROMS trajectory over roughly ten short timesteps?
+12. When do model construction and decoding amortize relative to simulation and conventional weight construction/application?
 
 ## Scope and terminology to settle
 
-- Confirm whether the intended “Jet Stream” study is actually the Gulf Stream.
-  The repository contains `GulfStream_grid0.h5m` through
-  `GulfStream_grid3.h5m`; it contains no file named Jet Stream.
 - Document whether those four files vary the ROMS target resolution, represent
   four source meshes, or contain both source and target information.
 - Confirm whether this is an ocean-only MPAS component. Use “MPAS-Ocean” or the
@@ -75,13 +64,12 @@ storage, repeated application, target changes, and scientific properties.
 ### Abstract
 
 - Problem: coupling models on unlike meshes.
-- Proposed approach: positively regularized MFA/B-spline representation of MPAS
-  fields, evaluated on ROMS geometry.
+- Proposed approach: B-spline representation of MPAS
+  fields which is subsequently evaluated on ROMS geometry.
 - Evaluation: three regions; control count, degree, regularization, reverse
   convergence, mesh resolution, conservation/bounds, baseline, short trajectory.
 - Results: leave blank until the complete matrix exists.
-- Carefully bounded conclusion: identify when the method is promising and when
-  conservative methods remain preferable.
+- Carefully bounded conclusion: identify when the method is promising and when conservative methods remain preferable.
 
 ### 1. Introduction
 

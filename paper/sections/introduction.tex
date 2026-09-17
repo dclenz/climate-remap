@@ -1,7 +1,7 @@
 \section{Introduction}
 \label{sec:introduction}
 
-Regional ocean models can resolve coastlines, bathymetry, and mesoscale processes
+\ai{Regional ocean models can resolve coastlines, bathymetry, and mesoscale processes
 that are impractical to represent uniformly in a global simulation.  A regional
 calculation nevertheless requires boundary or initial data consistent with the
 larger-scale state.  This creates a recurring coupling problem: transfer fields
@@ -29,40 +29,26 @@ model is a continuous representation that can be decoded at the cell locations
 of a target mesh.  Its control lattice and polynomial degree expose approximation
 resolution, its positive regularization parameter controls smoothness, and the
 same encoded field may be evaluated at additional point sets without rebuilding
-source--target overlap weights.
+source--target overlap weights.}
 
-Our motivating workflow is one-way coupling from a global \mpas\ ocean state to a
-regional \roms\ calculation.  We compute or ingest an \mpas\ timestep, fit
-temperature and salinity, decode the fields on the finer \roms\ geometry, and use
-the decoded state to initialize approximately ten short \roms\ timesteps.  In
-this use case, model construction and transfer costs may be amortized over the
-regional integration.  The method may also be attractive when multiple regional
-meshes sample the same global state, although that scenario is not required for
-the present paper.
+Our motivating workflow is one-way coupling from a global \mpasocean\  state to a regional \roms\ calculation.  We compute one \mpasocean\ timestep, construct a continuous, spline-based model of temperature, salinity, and wind velocity, and then evaluate these fields on the finer \roms\ geometry. This decoded state can then be used to initialize approximately ten short \roms\ timesteps.  In this use case, model construction and transfer costs may be amortized over the regional integration.  The method may also be attractive when multiple regional meshes sample the same global state, although that scenario is not required for the present paper.
 
-The central question is deliberately practical:
-\emph{under what accuracy, conservation, robustness, and cost requirements is a
-regularized spline representation a viable coupling primitive for fields on
-different ocean meshes?}  We address this through the following questions.
+Research questions:
 \begin{enumerate}
   \item How does remap accuracy converge as the spline control lattice is refined?
-  \item What tradeoffs arise among spline degrees one through four?
-  \item Can a high-fidelity reverse fit make \mpas--\roms--\mpas round-trip error
-        a useful proxy for forward-remap error?
-  \item How do positive regularization strength, domain geometry, and mesh
+  \item What is the effect of spline degree on remapping accuracy and runtime?
+  \item Is a high-fidelity reverse fit make \mpas--\roms--\mpas round-trip error a useful proxy for forward-remap error?
+  \item How does model regularization strength, domain geometry, and mesh
         resolution affect error, overshoot, and robustness?
-  \item How well does the transfer preserve area- or volume-weighted inventories,
-        physical bounds, and coastal and bottom structure?
+  \item How well does spline-based remapping preserve area- or volume-weighted quantities, physical bounds, and coastal and bottom structure?
   \item How do accuracy, setup and application time, memory, and storage compare
         with established interpolation and conservative-remapping baselines?
   \item Do short \roms\ integrations initialized from spline-remapped fields
         remain stable and close to conventionally remapped or reference runs?
 \end{enumerate}
 
-The paper contributes a reproducible experimental protocol, a coverage-aware
-round-trip implementation, and evidence-based guidance rather than asserting
-that unconstrained spline fitting is intrinsically conservative or monotone.
-Section~\ref{sec:background} positions the approach, Section~\ref{sec:method}
-describes the transfer and error protocol, Section~\ref{sec:experiments} defines
+
+Background and discussion of existing remapping methodologies is given in Section~\ref{sec:background}. Section~\ref{sec:method}
+describes the remaping algorithm, Section~\ref{sec:experiments} defines
 the experiments, and Sections~\ref{sec:results}--\ref{sec:conclusion} report and
 interpret the resulting tradeoffs.

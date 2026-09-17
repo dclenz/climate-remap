@@ -11,16 +11,17 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{xcolor}
 
+\newcommand{\ai}[1]{{\color{violet}#1}}
 \newcommand{\mfa}{MFA}
 \newcommand{\mpas}{MPAS}
+\newcommand{\mpasocean}{MPAS-Ocean}
 \newcommand{\roms}{ROMS}
-\newcommand{\todo}[1]{\textcolor{red}{[AUTHOR TODO: #1]}}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
 \newcommand{\resultsneeded}{\textcolor{blue}{[RESULTS TO BE COMPLETED]}}
 \setlength{\emergencystretch}{2em}
 
-\title{Spline-Based Remapping for One-Way Coupling Between Global and Regional
-Ocean Models}
-\author{\todo{author list and affiliations}}
+\title{Spline-Based Remapping for Ocean Climate Simulation}
+\author{David Lenz, Vijay Mahadevan, Orcun Yildiz, and Tom Peterka}
 \date{\today}
 
 \begin{document}
@@ -37,7 +38,7 @@ B-splines, and the resulting continuous model is evaluated on a Regional Ocean
 Modeling System (\roms) mesh.  The representation separates fitting from target
 evaluation, permits explicit control of approximation complexity and smoothness,
 and can be reused for different target point sets.  We propose a controlled
-evaluation on the Bay of Bengal, Niskine, and a four-mesh Gulf/Jet Stream test
+evaluation on the Bay of Bengal, Niskine, and a four-mesh Gulf Stream test
 family.  Experiments vary control-lattice resolution, spline degree, and positive
 regularization strength; assess a converged \mpas--\roms--\mpas remap loop;
 measure conservation and physical bounds; compare against established remapping

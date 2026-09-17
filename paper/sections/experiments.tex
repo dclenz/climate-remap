@@ -9,10 +9,7 @@ development case.  Niskine is smaller and entirely wet in the current export,
 providing a contrasting localized domain.  Four files named
 \texttt{GulfStream\_grid0.h5m} through \texttt{GulfStream\_grid3.h5m} provide
 increasing resolution in a strong-gradient current region.
-\todo{The scientific plan calls this the ``Jet Stream'' data set, whereas the
-repository calls it ``GulfStream.'' Confirm the intended name, physical system,
-ordering of resolutions, provenance, and whether the four meshes vary source,
-target, or both.}
+\todo{Description of Gulf Stream meshes}
 
 For every case we will tabulate geographic extent, horizontal cell counts and
 spacing statistics, wet fraction, vertical levels and spacing, fields, units,
@@ -58,13 +55,13 @@ structure, and numerical robustness.  Select a policy on a tuning subset and
 evaluate it unchanged on other domains to avoid per-case overfitting.
 
 \paragraph{E5: Domain transfer.}
-Repeat a compact subset of E1--E4 on Bay of Bengal, Niskine, and Gulf/Jet Stream.
+Repeat a compact subset of E1--E4 on Bay of Bengal, Niskine, and Gulf Stream.
 Compare normalized errors and feature-conditioned errors rather than only raw
 temperature and salinity units.  Determine whether a configuration selected on
 one domain transfers to domains with different masks and gradients.
 
 \paragraph{E6: Four-mesh resolution study.}
-Use the four Gulf/Jet Stream meshes to plot error versus representative mesh
+Use the four Gulf Stream meshes to plot error versus representative mesh
 spacing and cell count.  Separate source refinement from target refinement if
 the data permit.  Measure the control-point count needed to reach fixed accuracy,
 decode-cost scaling, and the point at which error saturates at source-field
@@ -123,10 +120,10 @@ Experiment & Domains & Main factors & Required comparisons \\
 \midrule
 Control convergence & all & control lattice & error, bounds, inventory, cost \\
 Reverse convergence & BoB + one other & reverse lattice, $\lambda_r$ & plateau/direct check \\
-Degree & BoB + Gulf/Jet & $p=1,2,3,4$ & fixed lattice and fixed size \\
+Degree & BoB + Gulf Stream & $p=1,2,3,4$ & fixed lattice and fixed size \\
 Regularization & BoB + compact transfer & $\lambda>0$ & smoothness/robustness \\
-Mesh resolution & four Gulf/Jet meshes & mesh spacing & accuracy/cost scaling \\
-Baseline & BoB + Gulf/Jet & MFA, conservative, simple & quality and lifecycle cost \\
+Mesh resolution & four Gulf Stream meshes & mesh spacing & accuracy/cost scaling \\
+Baseline & BoB + Gulf Stream & MFA, conservative, simple & quality and lifecycle cost \\
 ROMS trajectory & at least BoB & initialization method & 0--10 steps \\
 \bottomrule
 \end{tabularx}
