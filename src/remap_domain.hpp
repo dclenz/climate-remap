@@ -255,6 +255,24 @@ class RemapDomain
         targetInput_->set_custom_params_unstructured(targetParams, 1e-6);
     }
 
+    void setSourceOnlyParameterization()
+    {
+        requireState(sourcePointSetReady_,
+                     "Source point set must be ready before parameterization.");
+        minHeight_ = minSourceHeight_;
+        maxHeight_ = maxSourceHeight_;
+        requireState(maxHeight_ > minHeight_, "Source height range must be nonzero.");
+        MatrixX<T> sourceParams(sourceInput_->npts, ParameterDimension);
+        mfa::AffineMap<T> paramMap(totalBoundingSpace_);
+        MatrixX<T> params2d;
+        MatrixX<T> xyz = sourceInput_->domain.leftCols(GeometryDimension);
+        paramMap.transform(xyz, params2d, true);
+        sourceParams.leftCols(2) = params2d;
+        sourceParams.col(2) =
+            (sourceHeights_.array() - minHeight_) / (maxHeight_ - minHeight_);
+        sourceInput_->set_custom_params_unstructured(sourceParams, 1e-6);
+    }
+
     void classifySourceCoverage()
     {
         requireState(sourcePointSetReady_ && targetPointSetReady_,

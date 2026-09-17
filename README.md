@@ -133,7 +133,11 @@ MFA_NUM_THREADS=18 scripts/run-forward-convergence.sh \
 Each configuration may be isotropic (`25`) or anisotropic (`35x35x25`). The
 runner uses positive regularization, refuses to overwrite non-empty run
 directories, records provenance, and does not serialize MFA models during the
-sweep.
+sweep. Set `FORWARD_ROMS_FILE` or `FORWARD_MPAS_FILE` to study another target or
+source without editing the script. For a geometry-only target that lacks
+`ROMS3DLocations`, set `FORWARD_SOURCE_ONLY=1`; this selects the source region
+from the target footprint and reports source reconstruction without decoding or
+writing a target field.
 
 ### Reproducible Canonical Runs
 

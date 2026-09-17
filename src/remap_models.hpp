@@ -127,6 +127,34 @@ class RemapModels
         return forwardApprox;
     }
 
+    void fitSource(mfa::MFA<T>& forwardMFA, mfa::PointSet<T>& source,
+                   const mfa::MFAInfo& info, int domDim, int geomDim,
+                   bool dumpMatrices,
+                   const std::vector<T>& sourceLevelMeanHeights,
+                   T minHeight, T maxHeight)
+    {
+        if (domDim == 3)
+            applyForwardVerticalKnots(
+                forwardMFA, sourceLevelMeanHeights, minHeight, maxHeight, domDim);
+        if (dumpMatrices)
+            forwardMFA.dumpCollocationMatrixEncode(0, &source);
+
+        const double encodeStart = MPI_Wtime();
+        forwardMFA.FixedEncode(source, info.regularization, info.reg1and2, info.weighted);
+        fmt::print(stderr, "Forward MFA encode time: {:.3f} s\n",
+                   MPI_Wtime() - encodeStart);
+
+        source_reconstruction = std::make_unique<mfa::PointSet<T>>(
+            source.params, source.model_dims());
+        source_reconstruction->domain.leftCols(geomDim) =
+            source.domain.leftCols(geomDim);
+        const double sourceDecodeStart = MPI_Wtime();
+        for (int varIdx = 0; varIdx < forwardMFA.nvars(); varIdx++)
+            forwardMFA.DecodeVar(varIdx, *source_reconstruction);
+        fmt::print(stderr, "Forward MFA source reconstruction decode time: {:.3f} s\n",
+                   MPI_Wtime() - sourceDecodeStart);
+    }
+
     void applyReverse(const mfa::MFAInfo& info, const mfa::PointSet<T>& forwardApprox,
                       const mfa::PointSet<T>& source, const VectorX<T>& targetHeights,
                       int numTargetElements, int profileLength, T minHeight, T maxHeight,

@@ -119,6 +119,17 @@ struct CBlock2 : public BlockBase<T>
         remapDomain->setParameterizations();
     }
 
+    void fitSourceOnly(const diy::Master::ProxyWithLink& cp, mfa::MFAInfo& info)
+    {
+        remapDomain->setSourceOnlyParameterization();
+        this->setup_MFA(cp, info);
+        remapModels.fitSource(
+            *mfa, remapDomain->sourceInput(), info, parameterDim, geomDim,
+            dumpMatrices, remapDomain->sourceLevelMeanHeights(),
+            remapDomain->minHeight(), remapDomain->maxHeight());
+        input = remapDomain->releaseSource().release();
+    }
+
     void computeRemap(mfa::MFAInfo& info)
     {
         auto forwardApproximation = remapModels.applyForward(

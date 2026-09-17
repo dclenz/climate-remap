@@ -166,10 +166,19 @@ class RemapMeshes
         require(target().get_entities_by_dimension(targetFileSet_, 2, allTargetElements),
                 "read target elements");
 
-        moab::Tag maskTag = targetTag("ROMS_Mask");
-        const int maskComponents = tagLength(Database::Target, maskTag, "ROMS_Mask");
+        moab::Tag maskTag;
+        std::string maskName = "ROMS_Mask";
+        moab::ErrorCode maskResult =
+            target().tag_get_handle(maskName.c_str(), maskTag);
+        if (maskResult != moab::MB_SUCCESS)
+        {
+            maskName = "GRID_IMASK";
+            maskResult = target().tag_get_handle(maskName.c_str(), maskTag);
+        }
+        require(maskResult, "get ROMS_Mask or GRID_IMASK tag");
+        const int maskComponents = tagLength(Database::Target, maskTag, maskName);
         std::vector<int> mask = readTag<int>(
-            Database::Target, maskTag, allTargetElements, maskComponents, "ROMS_Mask");
+            Database::Target, maskTag, allTargetElements, maskComponents, maskName);
 
         targetElements_.clear();
         for (size_t index = 0; index < allTargetElements.size(); ++index)
@@ -177,8 +186,8 @@ class RemapMeshes
             if (mask[index * maskComponents] == 1)
                 targetElements_.insert(allTargetElements[index]);
         }
-        fmt::print(stderr, "Initial target elements: {}, ROMS_Mask==1 target elements: {}\n",
-                   allTargetElements.size(), targetElements_.size());
+        fmt::print(stderr, "Initial target elements: {}, {}==1 target elements: {}\n",
+                   allTargetElements.size(), maskName, targetElements_.size());
         if (targetElements_.empty())
             fail("select any wet target elements");
         targetLoaded_ = true;

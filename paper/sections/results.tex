@@ -58,6 +58,25 @@ This result motivates later optimization of anisotropic lattices, but does not
 replace the isotropic baseline before tests of independent accuracy,
 conservation, and downstream ROMS behavior.
 
+The same procedure gives a stable Niskine recommendation of
+$25{\times}25{\times}31$.  Increasing the isotropic lattice beyond $25^3$
+caused large target-space oscillations despite decreasing the in-sample source
+residual; for example, the $35^3$ decoded temperature spanned approximately
+$-44$ to 71 in the source field's temperature units.  The selected anisotropic
+lattice avoids that behavior while improving source RMSE over $25^3$ by 15\%
+for temperature and 25\% for salinity.
+
+The four Gulf Stream files currently provide horizontal geometry but no
+three-dimensional target coordinates.  Source reconstruction over their common
+footprint indicates that horizontal resolution dominates: changing
+$45{\times}45{\times}45$ to $55{\times}55{\times}45$ reduces temperature and
+salinity source RMSE by approximately 24\% and 22\%, whereas increasing only
+the vertical count to 55 improves them by less than 2\%.  We therefore use
+$55{\times}55{\times}45$ as a provisional practical setting and
+$75{\times}75{\times}45$ as a high-resolution sensitivity setting for all four
+Gulf Stream meshes.  These choices require target-space confirmation once
+vertical coordinates are available.
+
 \begin{figure}[ht]
 \centering
 \fbox{\parbox[c][1.4in][c]{0.88\linewidth}{\centering

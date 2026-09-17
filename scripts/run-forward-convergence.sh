@@ -45,11 +45,16 @@ if [[ -z "${MFA_REMAP_PATH:-}" ||
     exit 1
 fi
 
-mpas_file="${project_root}/data/mpas_grid_tstep0.h5m"
-roms_file="${project_root}/data/roms_3d_projected_BoB.h5m"
+mpas_file="${FORWARD_MPAS_FILE:-${project_root}/data/mpas_grid_tstep0.h5m}"
+roms_file="${FORWARD_ROMS_FILE:-${project_root}/data/roms_3d_projected_BoB.h5m}"
 regularization="${FORWARD_REGULARIZATION:-1}"
 degree="${FORWARD_DEGREE:-2}"
 threads="${MFA_NUM_THREADS:-unlimited}"
+source_only="${FORWARD_SOURCE_ONLY:-0}"
+if [[ "${source_only}" != 0 && "${source_only}" != 1 ]]; then
+    printf 'FORWARD_SOURCE_ONLY must be 0 or 1; received: %s\n' "${source_only}" >&2
+    exit 2
+fi
 if ! [[ "${degree}" =~ ^[0-9]+$ ]] || (( degree < 1 )); then
     printf 'FORWARD_DEGREE must be a positive integer; received: %s\n' "${degree}" >&2
     exit 2
@@ -70,6 +75,12 @@ then
         "${regularization}" >&2
     exit 2
 fi
+for required_file in "${mpas_file}" "${roms_file}"; do
+    if [[ ! -f "${required_file}" ]]; then
+        printf 'Required input is missing: %s\n' "${required_file}" >&2
+        exit 1
+    fi
+done
 mkdir -p "${output_root}"
 output_root="$(cd -- "${output_root}" && pwd -P)"
 
@@ -125,9 +136,10 @@ for configuration in "${configurations[@]}"; do
         printf 'forward_regularization=%s\n' "${regularization}"
         printf 'forward_regularize_first_and_second=0\n'
         printf 'mfa_num_threads=%s\n' "${threads}"
-        printf 'command=%q --dom_dim 3 --vars_degree %q --vars_nctrl %q --vars_nctrl %q --vars_nctrl %q --regularization %q --reg1and2 0 --varNames timeDaily_avg_activeTracers_temperature_3d --varNames timeDaily_avg_activeTracers_salinity_3d --mpasfile %q --romsfile %q --forward_only 1 --serialize_forward 0\n' \
+        printf 'source_only=%s\n' "${source_only}"
+        printf 'command=%q --dom_dim 3 --vars_degree %q --vars_nctrl %q --vars_nctrl %q --vars_nctrl %q --regularization %q --reg1and2 0 --varNames timeDaily_avg_activeTracers_temperature_3d --varNames timeDaily_avg_activeTracers_salinity_3d --mpasfile %q --romsfile %q --forward_only 1 --source_only %q --serialize_forward 0\n' \
             "${MFA_REMAP_PATH}/bin/remap_loop" "${degree}" "${nx}" "${ny}" "${nz}" \
-            "${regularization}" "${mpas_file}" "${roms_file}"
+            "${regularization}" "${mpas_file}" "${roms_file}" "${source_only}"
     } > "${manifest}"
 
     set +e
@@ -146,6 +158,7 @@ for configuration in "${configurations[@]}"; do
             --mpasfile "${mpas_file}" \
             --romsfile "${roms_file}" \
             --forward_only 1 \
+            --source_only "${source_only}" \
             --serialize_forward 0
     ) 2>&1 | tee "${log}"
     status=${PIPESTATUS[0]}
@@ -172,25 +185,27 @@ for configuration in "${configurations[@]}"; do
     fi
 done
 
-for ((index = 1; index < ${#normalized_configurations[@]}; index++)); do
-    reference="${normalized_configurations[index - 1]}"
-    candidate="${normalized_configurations[index]}"
-    "${MFA_REMAP_PATH}/bin/compare_forward" \
-        "${output_root}/nctrl-${reference}/forward_remap.h5m" \
-        "${output_root}/nctrl-${candidate}/forward_remap.h5m" \
-        "${output_root}/compare-${reference}-to-${candidate}.csv"
-done
+if [[ "${source_only}" == 0 ]]; then
+    for ((index = 1; index < ${#normalized_configurations[@]}; index++)); do
+        reference="${normalized_configurations[index - 1]}"
+        candidate="${normalized_configurations[index]}"
+        "${MFA_REMAP_PATH}/bin/compare_forward" \
+            "${output_root}/nctrl-${reference}/forward_remap.h5m" \
+            "${output_root}/nctrl-${candidate}/forward_remap.h5m" \
+            "${output_root}/compare-${reference}-to-${candidate}.csv"
+    done
 
-largest="${normalized_configurations[${#normalized_configurations[@]} - 1]}"
-for configuration in "${normalized_configurations[@]}"; do
-    if [[ "${configuration}" == "${largest}" ]]; then
-        continue
-    fi
-    "${MFA_REMAP_PATH}/bin/compare_forward" \
-        "${output_root}/nctrl-${largest}/forward_remap.h5m" \
-        "${output_root}/nctrl-${configuration}/forward_remap.h5m" \
-        "${output_root}/compare-${largest}-reference-to-${configuration}.csv"
-done
+    largest="${normalized_configurations[${#normalized_configurations[@]} - 1]}"
+    for configuration in "${normalized_configurations[@]}"; do
+        if [[ "${configuration}" == "${largest}" ]]; then
+            continue
+        fi
+        "${MFA_REMAP_PATH}/bin/compare_forward" \
+            "${output_root}/nctrl-${largest}/forward_remap.h5m" \
+            "${output_root}/nctrl-${configuration}/forward_remap.h5m" \
+            "${output_root}/compare-${largest}-reference-to-${configuration}.csv"
+    done
+fi
 
 "${script_dir}/summarize-forward-convergence.py" "${output_root}"
 printf 'Forward convergence study complete: %s\n' "${output_root}"

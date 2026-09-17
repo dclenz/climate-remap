@@ -62,7 +62,8 @@ def main():
         nx, ny, nz = controls_from_path(metrics_path)
         run_dir = metrics_path.parent
         timings = log_timings(run_dir / "run.log")
-        size = (run_dir / "forward_remap.h5m").stat().st_size
+        forward_path = run_dir / "forward_remap.h5m"
+        size = forward_path.stat().st_size if forward_path.exists() else ""
         for row in overall_rows(metrics_path):
             if row["scope"] != "core":
                 continue

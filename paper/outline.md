@@ -193,6 +193,11 @@ before the sweep.
   17³/25³/35³ as the under-resolved/knee/high forward cases in E2.
 - Detailed settings, results, caveats, and provenance are recorded in
   `paper/experiments/forward_control_convergence.md`.
+- Domain-specific extension: use 25×25×31 for Niskine; use 55×55×45 as the
+  provisional practical Gulf Stream setting and 75×75×45 as its
+  high-resolution sensitivity setting. The Gulf Stream files currently lack
+  3-D target coordinates, so these choices are based on source reconstruction
+  over the shared regional footprint and require later target-space validation.
 
 Report per field:
 

@@ -48,6 +48,7 @@ struct RoundTripOptions
     int verbose = 1;
     bool help = false;
     int forwardOnly = 0;
+    int sourceOnly = 0;
     int serializeForward = 1;
     int geometryDegree = 1;
     int geometryControlPoints = -1;
@@ -73,6 +74,8 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
     options >> opts::Option('h', "help", config.help, " show help");
     options >> opts::Option('f', "forward_only", config.forwardOnly,
                             " stop after forward remap and source metrics when 1");
+    options >> opts::Option('u', "source_only", config.sourceOnly,
+                            " fit/reconstruct source samples without target profiles when 1");
     options >> opts::Option('i', "serialize_forward", config.serializeForward,
                             " write forward_remap.mfa when 1");
 }
@@ -119,6 +122,11 @@ bool validateOptions(const RoundTripOptions& config)
     {
         fmt::print(stderr,
                    "ERROR: Forward and reverse regularization strengths must both be positive.\n");
+        return false;
+    }
+    if (config.sourceOnly && !config.forwardOnly)
+    {
+        fmt::print(stderr, "ERROR: --source_only 1 requires --forward_only 1.\n");
         return false;
     }
     return true;
@@ -211,6 +219,7 @@ int main(int argc, char** argv)
     fmt::print(stderr, "Variables: {}\n", mfa::print_vec(config.variableNames));
     fmt::print(stderr, "MPAS file: {}\nROMS file: {}\n", config.mpasFile, config.romsFile);
     fmt::print(stderr, "Forward-only mode: {}\n", config.forwardOnly != 0);
+    fmt::print(stderr, "Source-only mode: {}\n", config.sourceOnly != 0);
     fmt::print(stderr, "Serialize forward MFA: {}\n", config.serializeForward != 0);
 
     diy::FileStorage storage("./DIY.XXXXXX");
@@ -242,7 +251,8 @@ int main(int argc, char** argv)
         block->initMOAB(localComm);
         block->readTargetData<double>(cp, config.romsFile);
         block->readSourceData<double>(cp, config.mpasFile);
-        block->readTargetDataFull<double>();
+        if (!config.sourceOnly)
+            block->readTargetDataFull<double>();
         if (!config.forwardOnly)
             block->classifySourceCoverage();
     });
@@ -251,8 +261,13 @@ int main(int argc, char** argv)
     double forward_time = MPI_Wtime();
     master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink& cp)
     {
-        block->remap(cp, forwardInfo);
-        block->writeForwardRemapH5M("forward_remap.h5m");
+        if (config.sourceOnly)
+            block->fitSourceOnly(cp, forwardInfo);
+        else
+        {
+            block->remap(cp, forwardInfo);
+            block->writeForwardRemapH5M("forward_remap.h5m");
+        }
         block->writeSourceReconstructionMetrics("source_reconstruction_metrics.csv");
         block->print_model(cp);
     });
