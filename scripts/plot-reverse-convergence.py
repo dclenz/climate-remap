@@ -77,7 +77,6 @@ def main():
         axis.set_yscale("log")
         axis.set_xlabel("# Reverse Control Points")
         axis.set_ylabel(label)
-        axis.set_title("Niskine reverse-fidelity convergence")
         axis.legend(frameon=False)
         fig.tight_layout()
         save(fig, output / filename)
@@ -107,13 +106,11 @@ def main():
             )
         axis.set_xscale("log")
         axis.set_yscale("log")
-        axis.set_title(field)
         axis.set_xlabel("Reverse control sites")
         axis.set_ylabel("Range-normalized RMSE")
         if selected_sites:
             axis.axvline(selected_sites, color="0.45", ls=":", lw=1)
     axes[0].legend(frameon=False)
-    fig.suptitle("Round-trip error decomposition on eligible source points")
     fig.tight_layout()
     save(fig, output / "niskine_reverse_error_decomposition")
 
@@ -132,12 +129,10 @@ def main():
                 [float(row["rmse"]) for row in rows],
                 label=controls,
             )
-        axis.set_title(field)
         axis.set_xlabel("MPAS-Ocean vertical level")
         axis.set_ylabel("Round-trip RMSE")
         axis.set_yscale("log")
     axes[0].legend(title="Reverse controls", frameon=False)
-    fig.suptitle("Vertical distribution of Niskine round-trip error")
     fig.tight_layout()
     save(fig, output / "niskine_reverse_error_by_level")
 
