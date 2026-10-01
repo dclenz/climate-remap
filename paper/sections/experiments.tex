@@ -1,23 +1,26 @@
-\section{Experimental design}
+\section{Numerical experiments}
 \label{sec:experiments}
 
 \subsection{Data sets}
 
-The study uses three regional families.  The Bay of Bengal case contains coastal
-masking and substantial vertical variation and serves as the canonical
-development case.  Niskine is smaller and entirely wet in the current export,
-providing a contrasting localized domain.  Four files named
-\texttt{GulfStream\_grid0.h5m} through \texttt{GulfStream\_grid3.h5m} provide
-increasing resolution in a strong-gradient current region.
+We conduct numerical experiments on three regional ocean meshes. Each region is highlighted in Figure~\ref{fig:domains}. 
+
+\noindent\textbf{Niskine.} The Niskine region is a smaller domain in the north Atlantic Ocean. It is entirely comprised of  open ocean with relatively smooth variation in the studied fields. The ROMS mesh contains $155\times 143$ cells with 100 vertical levels. The corresponding MPAS-Ocean subset contains 1115 horizontal cells with (up to) 80 vertical levels.
+
+\noindent\textbf{Bay of Bengal.} The Bay of Bengal encompasses a larger region and includes a coastline where bathymetry rapidly decreases, leading to strong vertical gradients that are only loosely resolved on the MPAS-Ocean mesh (and thus challenging to remap). The ROMS mesh contains $363\times 223$ cells with 80 vertical levels. The corresponding MPAS-Ocean subset contains 6,538 horizontal cells with up to 80 vertical levels.
+
+\noindent\textbf{Gulf Stream.} The Gulf Stream region is another open-ocean domain that contains a strong current with pronounced horizontal gradients in the field values. 
 \todo{Description of Gulf Stream meshes}
 
-For every case we will tabulate geographic extent, horizontal cell counts and
-spacing statistics, wet fraction, vertical levels and spacing, fields, units,
-time stamp, and source provenance.  All configurations use positive
-regularization and record code revision, executable and input hashes, thread
-count, settings, timings, and output hashes.
+\begin{figure}
+    \centering
+    \includegraphics[width=0.7\textwidth]{figures/domains-full.png}
+    \caption{The three regional ocean meshes used in the experiments.}
+    \label{fig:domains}
+\end{figure}
 
-\subsection{Research questions and experiments}
+
+\subsection{Round-trip }
 
 \paragraph{E1: Forward control-lattice convergence.}
 At fixed degree two and an initially fixed regularization strength, vary
@@ -27,13 +30,9 @@ anisotropic lattices reflecting horizontal and vertical sample density.
 Measure eligible-point bias, RMSE, normalized RMSE, median/95th/99th absolute
 error, maximum error, per-level error, boundary/interior error, inventory change,
 bounds violations, model size, encode time, decode throughput, and peak memory.
-The completed Bay of Bengal pilot uses isotropic lattices of 7, 11, 17, 25, 35,
-and 45 controls per dimension, followed by directional refinements around
-$25^3$.  It evaluates in-sample source reconstruction and changes between
-successively refined fields on wet ROMS cells without relying on the reverse
-model.  The pilot selects $35^3$ as the provisional accuracy-study baseline and
-$25^3$ as a less expensive exploratory setting; Section~\ref{sec:results}
-reports the evidence and limitations.
+\todo{Choose lattice values after a short pilot; suggested isotropic starting
+set: 7, 11, 17, 25, and 35 controls per dimension, subject to
+$n_d>p_d$ and memory limits.}
 
 \paragraph{E2: Reverse-fidelity convergence.}
 For representative forward configurations, hold the forward model fixed and
@@ -62,7 +61,12 @@ evaluate it unchanged on other domains to avoid per-case overfitting.
 Repeat a compact subset of E1--E4 on Bay of Bengal, Niskine, and Gulf Stream.
 Compare normalized errors and feature-conditioned errors rather than only raw
 temperature and salinity units.  Determine whether a configuration selected on
-one domain transfers to domains with different masks and gradients.
+one domain transfers to domains with different masks and gradients.  The
+forward pilot selects $25{\times}25{\times}31$ for Niskine and provisionally
+$55{\times}55{\times}45$ for all four Gulf Stream meshes.  The Gulf Stream
+selection is based on source reconstruction because the current mesh files are
+geometry-only and lack the vertical coordinates needed for three-dimensional
+target decoding.
 
 \paragraph{E6: Four-mesh resolution study.}
 Use the four Gulf Stream meshes to plot error versus representative mesh

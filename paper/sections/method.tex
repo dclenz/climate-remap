@@ -1,17 +1,12 @@
-\section{Spline-based transfer and round-trip assessment}
+\section{Spline-based remapping}
 \label{sec:method}
 
-\subsection{Source samples and parameter domain}
+\todo{General background on what we mean by ``forward'' and ``backward'' remapping}
 
-Let $\{\boldsymbol{x}_i,f_i\}_{i=1}^{N_s}$ denote active \mpas\ cell-center
-locations and one scalar field.  Temperature and salinity share the same
-locations and are fitted as two components of one science model.  Regional
-physical coordinates are mapped to parameters
-$\boldsymbol{u}_i\in[0,1]^3$.  The horizontal map is constructed in a
-deterministic local plane for the selected region; the third coordinate
-represents depth.  \todo{Document the exact horizontal projection and
-normalization equations, vertical parameter map, units, and knot-placement
-policy from the implementation.}
+\subsection{Source samples and parameter domain}
+B-spline data models are fit to a set of location-value pairs, usually representing a physical location and the value of the field at that point. In this work, field values on the meshes are cell-centered, so we use cell centroids as the point locations for fitting the spline models.
+
+Let $\{\boldsymbol{x}_i,f_i\}_{i=1}^{N_s}$ denote active \mpas-ocean\ cell-center locations and one scalar field.   Regional physical coordinates are mapped to parameters $\boldsymbol{u}_i\in[0,1]^3$.  The horizontal map is constructed in a deterministic local plane for the selected region; the third coordinate represents depth.  \todo{Document the exact horizontal projection and normalization equations, vertical parameter map, units, and knot-placement policy from the implementation.}
 
 \subsection{Regularized tensor-product spline}
 

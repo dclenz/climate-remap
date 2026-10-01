@@ -20,7 +20,7 @@
     .leader { stroke-width: 1.6; }
     .region-label {
       font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-      font-size: 21px; font-weight: 600; fill: #26343b;
+      font-size: 42px; font-weight: 600; fill: #26343b;
       paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round;
     }
   </style>

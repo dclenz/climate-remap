@@ -1,37 +1,6 @@
 \section{Results}
 \label{sec:results}
 
-\subsection{Implementation validation}
-
-The current implementation completes a coverage-aware \mpas--\roms--\mpas loop
-for temperature and salinity and records complete profiles and per-level error
-fields.  In the regularized Bay of Bengal validation configuration (degree two,
-$11^3$ forward controls, $17^3$ reverse controls, and regularization strength
-one on each leg), 210,667 \mpas\ points satisfy the horizontal and vertical
-eligibility rules.  Table~\ref{tab:preliminary} distinguishes a historical
-result from a candidate produced after an update to the MFA dependency.  The
-historical run predates complete provenance; the current run is reproducible
-but awaits the reverse-fidelity study.  Neither result yet establishes
-forward-error dominance, conservation, or superiority to another remapper.
-
-\begin{table}[ht]
-\centering
-\caption{Preliminary regularized Bay of Bengal round-trip results before and
-after the MFA dependency update. Units follow the source data and must be
-confirmed before publication.}
-\label{tab:preliminary}
-\begin{tabular}{llrrr}
-\toprule
-Version & Field & Bias & RMSE & Maximum absolute error \\
-\midrule
-Historical & Temperature & $-9.15246\times 10^{-5}$ & 0.0156697 & 0.344090 \\
-Historical & Salinity    &  $1.39794\times 10^{-5}$ & 0.0149425 & 0.238295 \\
-Current candidate & Temperature & $-1.03402\times 10^{-3}$ & 0.197492 & 1.37824 \\
-Current candidate & Salinity    &  $6.84027\times 10^{-5}$ & 0.0879304 & 0.682583 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
 \subsection{Approximation convergence}
 
 A forward-only Bay of Bengal pilot evaluated degree-two models with
@@ -79,63 +48,27 @@ vertical coordinates are available.
 
 \subsection{Niskine reverse-fidelity convergence}
 
+There are multiple sources of error in round-trip remapping. In order to isolate the forward remap error, it is necessary to quantify the reverse remap error and ensure that it is minor when compared with the forward remap error. To study this, we conducted a convergence study where we increase the resolution of the reverse model and track total round-trip error. 
+
 Holding the Niskine forward model fixed at
-$25{\times}25{\times}31$, we varied only the degree-two reverse lattice.  Both
-fits used second-derivative regularization of strength one.  The error
-population contains 50,750 active levels from fully covered \mpas\ cells with
-vertical support in every overlapping wet \roms\ profile.
+$25{\times}25{\times}31$, we varied the size of the reverse control point grid. Both models utilized quadratic splines and standard second-order derivatives regularization.  There were 50,750 \mpas-ocean\ cells that were completely covered by the ROMS mesh; this is the subset of cells over which error metrics were computed. 
 
-The isotropic sweep approaches a plateau at $35^3$.  Refining the reverse
-lattice from $35^3$ to $45^3$ reduces round-trip RMSE from 0.014261 to 0.014003
-for temperature and from 0.001866 to 0.001844 for salinity, improvements of
-1.8\% and 1.2\%, respectively.  Reverse encode time increases from 14.4 to
-102.8~s.  Tail errors tell a similar but not strictly monotonic story:
-temperature maximum error increases between $25^3$ and $35^3$, while the
-salinity 99th-percentile error changes by only 0.11\% between $35^3$ and
-$45^3$.
+An isotropic sweep of control grid sizes approached a plateau at $35^3$.  Refining the reverse lattice from $35^3$ to $45^3$ reduces round-trip RMSE from 0.014261 to 0.014003 for temperature and from 0.001866 to 0.001844 for salinity, improvements of 1.8\% and 1.2\%, respectively.  However, reverse encode time increased substantially from 14.4 to 102.8~s.  Tail errors (r99 and MAE) followed approximately the same trend; see Figure \ref{fig:niskine-reverse-errors}. 
 
-Directional tests show that the remaining reverse error is primarily vertical.
-The $25{\times}25{\times}35$ lattice has fewer coefficients yet lower total and
-reverse-proxy errors than $35{\times}35{\times}25$ for both tracers.  Extending
-the vertical branch gives the selected high-fidelity reverse lattice,
-$25{\times}25{\times}55$.  Its temperature and salinity round-trip RMSE values
-are 0.014056 and 0.001855, or 0.175\% and 0.410\% of their eligible-point
-ranges.  Refinement to $25{\times}25{\times}65$ changes those RMSE values by
-only 0.25\% and 0.10\%, slightly upward, while increasing encode time by 41\%.
+Directional tests show that the remaining reverse error is primarily vertical. The $25{\times}25{\times}35$ lattice has fewer coefficients yet lower total and reverse-proxy errors than $35{\times}35{\times}25$ for both tracers.  Extending
+the vertical branch gives the selected high-fidelity reverse lattice, $25{\times}25{\times}55$.  Its temperature and salinity round-trip RMSE values are 0.014056 and 0.001855, or 0.175\% and 0.410\% of their eligible-point ranges.  Refinement to $25{\times}25{\times}65$ changes those RMSE values by only 0.25\% and 0.10\%, slightly upward, while increasing encode time by 41\%.
 
 \begin{figure}[ht]
 \centering
-\includegraphics[width=0.72\linewidth]{figures/niskine_reverse_normalized_rmse.pdf}
+\includegraphics[width=0.32\linewidth]{figures/niskine_reverse_normalized_rmse.pdf}
+\includegraphics[width=0.32\linewidth]{figures/niskine_reverse_p99_error.pdf}
+\includegraphics[width=0.32\linewidth]{figures/niskine_reverse_max_error.pdf}
 \caption{Range-normalized RMSE for the Niskine isotropic reverse-lattice
 convergence study with the forward model fixed at
 $25{\times}25{\times}31$.}
-\label{fig:niskine-reverse-normalized-rmse}
+\label{fig:niskine-reverse-errors}
 \end{figure}
 
-\begin{figure}[ht]
-\centering
-\includegraphics[width=0.72\linewidth]{figures/niskine_reverse_p99_error.pdf}
-\caption{Ninety-ninth-percentile absolute error for the Niskine isotropic
-reverse-lattice convergence study.}
-\label{fig:niskine-reverse-p99}
-\end{figure}
-
-\begin{figure}[ht]
-\centering
-\includegraphics[width=0.72\linewidth]{figures/niskine_reverse_max_error.pdf}
-\caption{Maximum absolute error for the Niskine isotropic reverse-lattice
-convergence study.  Unlike the aggregate errors, the maximum is not monotonic
-under refinement.}
-\label{fig:niskine-reverse-maximum}
-\end{figure}
-
-\begin{figure}[ht]
-\centering
-\includegraphics[width=0.72\linewidth]{figures/niskine_reverse_encode_time.pdf}
-\caption{Reverse encode time for the Niskine isotropic reverse-lattice
-convergence study.  Cost increases sharply after $35^3$.}
-\label{fig:niskine-reverse-encode-time}
-\end{figure}
 
 At eligible source points, the forward reconstruction component has RMSE
 0.014088 for temperature and 0.001852 for salinity.  At the selected
@@ -166,14 +99,21 @@ reverse sensitivity without the cost of isotropic $45^3$.}
 
 \begin{figure}[ht]
 \centering
-\fbox{\parbox[c][1.4in][c]{0.88\linewidth}{\centering
-Placeholder: RMSE, 99th-percentile error, inventory error, and model size versus
-forward control-point count, with one panel per field/domain.}}
-\caption{Forward-only control-lattice convergence measured through source
-reconstruction and changes in the decoded wet-ROMS field.  \todo{Replace the
-placeholder with the completed pilot plot, then add round-trip results after
-E2.}}
-\label{fig:control-convergence}
+\includegraphics[width=0.32\linewidth]{figures/bob_forward_normalized_rmse.pdf}
+\includegraphics[width=0.32\linewidth]{figures/bob_forward_max_error.pdf}
+\includegraphics[width=0.32\linewidth]{figures/bob_forward_p99_error.pdf}
+\caption{Reconstruction error for the Bay of Bengal
+isotropic forward-lattice convergence study.}
+\label{fig:bob-forward-normalized-rmse}
+\end{figure}
+
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.72\linewidth]{figures/bob_forward_encode_time.pdf}
+\caption{Forward encode time for the Bay of Bengal isotropic forward-lattice
+convergence study.  Cost increases sharply beyond $35^3$.}
+\label{fig:bob-forward-encode-time}
 \end{figure}
 
 \subsection{Spline degree and regularization}
@@ -194,6 +134,9 @@ four and strictly positive regularization strengths.}
 
 \subsection{Comparison with conventional remapping}
 \resultsneeded
+
+\subsection{Runtime and Efficiency}
+
 
 \subsection{Short ROMS integrations and computational cost}
 \resultsneeded

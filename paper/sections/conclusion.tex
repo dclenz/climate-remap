@@ -1,6 +1,10 @@
 \section{Conclusions}
 \label{sec:conclusion}
 
+Our experiments indicate that mesh-to-mesh field remapping with an intermediate B-spline model can achieve good accuracy, and offers high flexibility for tuning to specific use cases. By adjusting parameters like spline degree, model resolution, and regularization, the same framework can balance accuracy, speed, and smoothness of the final result.
+
+We demonstrated our remapping framework on a representative workflow where a global ocean model (MPAS) is mapped to a finer regional model (ROMS) for the purpose of nudging. The workflow coupled MPAS, ROMS, and the remapping component in an online fashion, allowing the entire process to be run end-to-end without human interaction. We observed that ... [description of how the remapping worked practice. Was it broadly successful? Did we compare the workflow with our remapping to a workflow with a different remapper?]
+
 We have formulated spline-based remapping as a candidate primitive for one-way
 transfer from a coarse global \mpas\ state to a finer regional \roms\ mesh.  The
 approach fits a regularized continuous representation once and evaluates it at
@@ -8,15 +12,3 @@ target locations, exposing direct controls over degree, model resolution, and
 smoothness.  A coverage-aware remap loop provides a practical error diagnostic
 where direct target truth is unavailable.
 
-\resultsneeded\ A defensible viability claim will require four findings: forward
-error converges with model resolution; reverse error is demonstrably subordinate
-in the reported loop; conservation and bound violations are acceptable for the
-intended fields or are corrected transparently; and accuracy/cost compare
-favorably with at least one conventional remapper.  A short \roms\ trajectory
-must additionally show that the transferred initial state is numerically useful.
-
-If those conditions hold, the main value of \mfa\ will be a reusable,
-target-independent field representation rather than a universal replacement for
-conservative remapping.  If they do not, the same experiments will identify the
-domains, fields, and coupling requirements for which overlap-based or constrained
-methods remain preferable.

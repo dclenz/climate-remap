@@ -10,7 +10,8 @@ Run inside the project environment:
     source load-env.sh
     python3 scripts/plot_roms_regions_world.py \
         --basemap countries-110m.json \
-        --output paper/figures/roms-test-regions-world.svg
+        --output paper/figures/roms-test-regions-world.svg \
+        --inset-dir paper/figures
 """
 
 from __future__ import annotations
@@ -223,13 +224,10 @@ def html_escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def make_svg(basemap: Path, root: Path) -> tuple[str, list[dict]]:
-    topology = json.loads(basemap.read_text())
+def land_paths(topology: dict, project) -> list[str]:
     arcs = decoded_arcs(topology)
     countries = topology["objects"]["countries"]["geometries"]
-    project = projection()
-
-    land_paths = []
+    paths = []
     for country in countries:
         for polygon in polygons(country):
             compound_path = []
@@ -242,7 +240,14 @@ def make_svg(basemap: Path, root: Path) -> tuple[str, list[dict]]:
                     path_from_points(part, project)
                     for part in antimeridian_parts(points)
                 )
-            land_paths.append(" ".join(compound_path))
+            paths.append(" ".join(compound_path))
+    return paths
+
+
+def make_svg(basemap: Path, root: Path) -> tuple[str, list[dict]]:
+    topology = json.loads(basemap.read_text())
+    project = projection()
+    world_land_paths = land_paths(topology, project)
 
     graticule_paths = []
     for lat in range(-60, 61, 30):
@@ -292,7 +297,7 @@ def make_svg(basemap: Path, root: Path) -> tuple[str, list[dict]]:
   <g aria-hidden="true">
     <path d="{' '.join(graticule_paths)}" fill="none" stroke="#c8d3da" stroke-width="0.75"/>
     <g fill="#e7ecef" fill-rule="evenodd" stroke="#aab8c0" stroke-width="0.55" stroke-linejoin="round">
-      {''.join(f'<path d="{path}"/>' for path in land_paths)}
+      {''.join(f'<path d="{path}"/>' for path in world_land_paths)}
     </g>
     {''.join(region_svg)}
   </g>
@@ -301,7 +306,7 @@ def make_svg(basemap: Path, root: Path) -> tuple[str, list[dict]]:
     .leader {{ stroke-width: 1.6; }}
     .region-label {{
       font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-      font-size: 21px; font-weight: 600; fill: #26343b;
+      font-size: 42px; font-weight: 600; fill: #26343b;
       paint-order: stroke; stroke: #fff; stroke-width: 5px; stroke-linejoin: round;
     }}
   </style>
@@ -309,10 +314,131 @@ def make_svg(basemap: Path, root: Path) -> tuple[str, list[dict]]:
 """, records
 
 
+def nice_grid_step(span: float) -> float:
+    for step in (0.5, 1, 2, 5, 10):
+        if span / step <= 8:
+            return step
+    return 20
+
+
+def make_inset_svg(
+    topology: dict,
+    root: Path,
+    name: str,
+    relative: str,
+    color: str,
+) -> str:
+    width, height = 900, 700
+    margin = 56
+    title_space = 78
+    boundary, shape = mesh_boundary(root / relative)
+    lons = [point[0] for point in boundary]
+    lats = [point[1] for point in boundary]
+    lon_min, lon_max = min(lons), max(lons)
+    lat_min, lat_max = min(lats), max(lats)
+    lon_center = (lon_min + lon_max) / 2
+    lat_center = (lat_min + lat_max) / 2
+
+    # Add enough geographic context to show the domain relative to nearby land.
+    lon_pad = max((lon_max - lon_min) * 0.45, 1.5)
+    lat_pad = max((lat_max - lat_min) * 0.45, 1.5)
+    view_lon_min, view_lon_max = lon_min - lon_pad, lon_max + lon_pad
+    view_lat_min, view_lat_max = lat_min - lat_pad, lat_max + lat_pad
+    cosine = math.cos(math.radians(lat_center))
+    plot_width = width - 2 * margin
+    plot_height = height - title_space - margin
+    projected_width = (view_lon_max - view_lon_min) * cosine
+    projected_height = view_lat_max - view_lat_min
+    scale = min(plot_width / projected_width, plot_height / projected_height)
+    used_width = projected_width * scale
+    used_height = projected_height * scale
+    left = (width - used_width) / 2
+    top = title_space + (plot_height - used_height) / 2
+
+    def project(point):
+        lon, lat = point
+        x = left + (lon - view_lon_min) * cosine * scale
+        y = top + (view_lat_max - lat) * scale
+        return x, y
+
+    regional_land_paths = land_paths(topology, project)
+    step = nice_grid_step(max(view_lon_max - view_lon_min, view_lat_max - view_lat_min))
+    first_lon = math.ceil(view_lon_min / step) * step
+    first_lat = math.ceil(view_lat_min / step) * step
+    graticules = []
+    lon = first_lon
+    while lon <= view_lon_max:
+        graticules.append(
+            path_from_points(
+                [(lon, view_lat_min), (lon, view_lat_max)], project, False
+            )
+        )
+        lon += step
+    lat = first_lat
+    while lat <= view_lat_max:
+        graticules.append(
+            path_from_points(
+                [(view_lon_min, lat), (view_lon_max, lat)], project, False
+            )
+        )
+        lat += step
+
+    mesh_width = lon_max - lon_min
+    mesh_height = lat_max - lat_min
+    subtitle = (
+        f"{shape[0]} × {shape[1]} nodes · "
+        f"{mesh_width:.2f}° longitude × {mesh_height:.2f}° latitude"
+    )
+    clip_x, clip_y = project((view_lon_min, view_lat_max))
+    clip_right, clip_bottom = project((view_lon_max, view_lat_min))
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+  <title>{html_escape(name)} ROMS test domain</title>
+  <desc>Regional map surrounding the dataset-derived {html_escape(name)} mesh footprint from {html_escape(relative)}.</desc>
+  <rect width="{width}" height="{height}" fill="#ffffff"/>
+  <defs>
+    <clipPath id="map-clip">
+      <rect x="{fmt(clip_x)}" y="{fmt(clip_y)}" width="{fmt(clip_right - clip_x)}" height="{fmt(clip_bottom - clip_y)}"/>
+    </clipPath>
+  </defs>
+  <text class="title" x="{width / 2}" y="42" text-anchor="middle">{html_escape(name)}</text>
+  <text class="subtitle" x="{width / 2}" y="68" text-anchor="middle">{html_escape(subtitle)}</text>
+  <g clip-path="url(#map-clip)">
+    <path d="{' '.join(graticules)}" fill="none" stroke="#c8d3da" stroke-width="0.9"/>
+    <g fill="#e7ecef" fill-rule="evenodd" stroke="#aab8c0" stroke-width="0.75" stroke-linejoin="round">
+      {''.join(f'<path d="{path}"/>' for path in regional_land_paths)}
+    </g>
+    <path class="region" d="{path_from_points(boundary, project)}" fill="{color}" stroke="{color}"/>
+  </g>
+  <rect x="{fmt(clip_x)}" y="{fmt(clip_y)}" width="{fmt(clip_right - clip_x)}" height="{fmt(clip_bottom - clip_y)}"
+        fill="none" stroke="#81939d" stroke-width="1.2"/>
+  <style>
+    .title {{
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      font-size: 42px; font-weight: 600; fill: #26343b;
+    }}
+    .subtitle {{
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      font-size: 18px; font-weight: 400; fill: #52656f;
+    }}
+    .region {{ fill-opacity: .38; stroke-width: 3; stroke-linejoin: round; }}
+  </style>
+</svg>
+"""
+
+
+def inset_filename(name: str) -> str:
+    return name.lower().replace(" ", "-") + "-domain-inset.svg"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--basemap", type=Path, required=True, help="world-atlas countries-110m.json")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--inset-dir",
+        type=Path,
+        help="Optional directory for three standalone regional inset SVGs",
+    )
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     if shutil.which("h5dump") is None:
@@ -327,6 +453,13 @@ def main() -> None:
             f"lat {record['lat'][0]:.6f} to {record['lat'][1]:.6f}"
         )
     print(args.output)
+    if args.inset_dir:
+        topology = json.loads(args.basemap.read_text())
+        args.inset_dir.mkdir(parents=True, exist_ok=True)
+        for name, relative, color, _, _, _ in REGIONS:
+            inset = args.inset_dir / inset_filename(name)
+            inset.write_text(make_inset_svg(topology, args.root.resolve(), name, relative, color))
+            print(inset)
 
 
 if __name__ == "__main__":
