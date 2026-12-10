@@ -1,9 +1,10 @@
 \section{Results}
 \label{sec:results}
 
-\subsection{Approximation convergence}
+\subsection{Cell-Based Remapping}
+\subsubsection{Approximation convergence}
 
-A forward-only Bay of Bengal pilot evaluated degree-two models with
+%A forward-only Bay of Bengal pilot evaluated degree-two models with
 regularization strength one.  The source diagnostic contains 328,264 active
 samples from 6,396 core MPAS-Ocean cells, excluding the fitting halo.  Target
 comparisons contain 6,892,100 decoded values per tracer on 68,921 wet ROMS
@@ -27,6 +28,15 @@ This result motivates later optimization of anisotropic lattices, but does not
 replace the isotropic baseline before tests of independent accuracy,
 conservation, and downstream ROMS behavior.
 
+\begin{figure}
+    \centering
+    \includegraphics[width=0.32\linewidth]{figures/bob_forward_normalized_rmse.pdf}
+    \includegraphics[width=0.32\linewidth]{figures/bob_forward_max_error.pdf}
+    \includegraphics[width=0.32\linewidth]{figures/bob_forward_p99_error.pdf}
+    \caption{Reconstruction error for the Bay of Bengal. Accuracy evaluated on MPAS cells.}
+    \label{fig:bob-forward-normalized-rmse}
+\end{figure}
+
 The same procedure gives a stable Niskine recommendation of
 $25{\times}25{\times}31$.  Increasing the isotropic lattice beyond $25^3$
 caused large target-space oscillations despite decreasing the in-sample source
@@ -46,7 +56,7 @@ $75{\times}75{\times}45$ as a high-resolution sensitivity setting for all four
 Gulf Stream meshes.  These choices require target-space confirmation once
 vertical coordinates are available.
 
-\subsection{Niskine reverse-fidelity convergence}
+\subsubsection{Reverse-fidelity convergence}
 
 There are multiple sources of error in round-trip remapping. In order to isolate the forward remap error, it is necessary to quantify the reverse remap error and ensure that it is minor when compared with the forward remap error. To study this, we conducted a convergence study where we increase the resolution of the reverse model and track total round-trip error. 
 
@@ -116,8 +126,15 @@ convergence study.  Cost increases sharply beyond $35^3$.}
 \label{fig:bob-forward-encode-time}
 \end{figure}
 
-\subsection{Spline degree and regularization}
-\resultsneeded
+\subsubsection{Effects of spline degree}
+
+\subsubsection{Effect of regularization}
+\begin{itemize}
+\item Bay of Bengal only
+\item compare regularization on vs off
+\item Use best degree
+\item Just show why reg is necessary
+\end{itemize}
 
 \begin{figure}[ht]
 \centering
@@ -129,18 +146,15 @@ four and strictly positive regularization strengths.}
 \label{fig:degree-regularization}
 \end{figure}
 
-\subsection{Domain and mesh-resolution sensitivity}
-\resultsneeded
+%\subsubsection{Domain and mesh-resolution sensitivity}
 
-\subsection{Comparison with conventional remapping}
-\resultsneeded
+\subsubsection{Runtime and Efficiency}
+\begin{itemize}
+\item No scaling
+\item Just table and minimal point of reference
+\end{itemize}
+%\subsection{Comparison with conventional remapping}
 
-\subsection{Runtime and Efficiency}
+\subsection{Edge-Based Velocity Remapping}
 
-
-\subsection{Short ROMS integrations and computational cost}
-\resultsneeded
-
-\todo{Replace all placeholders with tables containing units, sample counts,
-confidence/timing ranges, and exact settings. Include spatial error maps for
-coasts, bathymetric transitions, and the largest errors.}
+\subsection{Workflow: In-situ One-Way Coupling}
