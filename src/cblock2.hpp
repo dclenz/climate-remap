@@ -38,6 +38,8 @@ struct CBlock2 : public BlockBase<T>
     bool useDeterministicTargetPlane = false;
     bool combineScienceVariables = false;
     bool reverseSerializationActivated = false;
+    T holdoutFraction = 0;
+    unsigned int holdoutSeed = 42;
 
     std::unique_ptr<RemapMeshes<T>> remapMeshes;
     std::unique_ptr<RemapDomain<T>> remapDomain;
@@ -88,6 +90,8 @@ struct CBlock2 : public BlockBase<T>
         configuration.variableNames = varNames;
         configuration.deterministicTargetPlane = useDeterministicTargetPlane;
         configuration.combineScienceVariables = combineScienceVariables;
+        configuration.holdoutFraction = holdoutFraction;
+        configuration.holdoutSeed = holdoutSeed;
         remapDomain = std::make_unique<RemapDomain<T>>(*remapMeshes, std::move(configuration));
     }
 
@@ -124,8 +128,8 @@ struct CBlock2 : public BlockBase<T>
         remapDomain->setSourceOnlyParameterization();
         this->setup_MFA(cp, info);
         remapModels.fitSource(
-            *mfa, remapDomain->sourceInput(), info, parameterDim, geomDim,
-            dumpMatrices, remapDomain->sourceLevelMeanHeights(),
+            *mfa, remapDomain->sourceFitInput(), remapDomain->sourceInput(), info,
+            parameterDim, geomDim, dumpMatrices, remapDomain->sourceLevelMeanHeights(),
             remapDomain->minHeight(), remapDomain->maxHeight());
         input = remapDomain->releaseSource().release();
     }
@@ -133,9 +137,10 @@ struct CBlock2 : public BlockBase<T>
     void computeRemap(mfa::MFAInfo& info)
     {
         auto forwardApproximation = remapModels.applyForward(
-            *mfa, remapDomain->sourceInput(), remapDomain->targetInput(), info,
-            parameterDim, geomDim, dumpMatrices, remapDomain->sourceLevelMeanHeights(),
-            remapDomain->minHeight(), remapDomain->maxHeight());
+            *mfa, remapDomain->sourceFitInput(), remapDomain->sourceInput(),
+            remapDomain->targetInput(), info, parameterDim, geomDim, dumpMatrices,
+            remapDomain->sourceLevelMeanHeights(), remapDomain->minHeight(),
+            remapDomain->maxHeight());
 
         using Database = typename RemapMeshes<T>::Database;
         moab::Tag locationTag = remapMeshes->targetTag("ROMS3DLocations");
@@ -174,7 +179,7 @@ struct CBlock2 : public BlockBase<T>
         return RemapOutput<T>(
             *remapMeshes, remapDomain->selectedSourceElements(),
             remapDomain->sourceElementLevels(), remapDomain->sourceCellIDs(),
-            remapDomain->sourceElementIsCore(),
+            remapDomain->sourceElementIsCore(), remapDomain->sourceElementIsHeldOut(),
             remapDomain->sourceCoverageFractions(), remapDomain->sourceCoverageClasses(),
             remapDomain->sourcePointEligible(), remapDomain->variableNames(), geomDim,
             remapDomain->maximumLevel(), input,
@@ -192,6 +197,11 @@ struct CBlock2 : public BlockBase<T>
     void writeSourceReconstructionMetrics(const std::string& filename)
     {
         output().writeSourceReconstructionMetrics(filename);
+    }
+
+    void writeTargetFieldMetrics(const std::string& filename)
+    {
+        output().writeTargetFieldMetrics(filename);
     }
 
     void writeRoundtripResults(const std::string& h5mFilename,

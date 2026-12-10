@@ -48,6 +48,11 @@ _mfa_remap_create_env() {
     local project_root
     project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
     local environment_name="${SPACK_ENV_NAME:-mfa-remap-env}"
+    local mfa_version="${MFA_VERSION:-pointset-value-decode}"
+    case "${mfa_version}" in
+        master|pointset-value-decode) ;;
+        *) printf 'Unsupported MFA_VERSION: %s\n' "${mfa_version}" >&2; return 1 ;;
+    esac
 
     if spack env activate "${environment_name}" >/dev/null 2>&1; then
         printf 'Spack environment %s already exists; updating it.\n' "${environment_name}"
@@ -58,19 +63,19 @@ _mfa_remap_create_env() {
     fi
 
     # Register this checkout only in this environment, then use it as the
-    # mfa-remap develop source. MFA remains in develop mode under the environment.
+    # mfa-remap develop source. Keep a separate MFA checkout for each version.
     spack repo remove --scope "env:${environment_name}" mfa-remap >/dev/null 2>&1 || true
     spack repo add --scope "env:${environment_name}" "${project_root}" || return 1
     spack develop --path "${project_root}" --no-clone \
         'mfa-remap@master build_type=RelWithDebInfo' || return 1
     spack undevelop --no-modify-concrete-specs mfa >/dev/null 2>&1 || true
-    spack develop --no-modify-concrete-specs \
-        'mfa@master~examples~tests thread=tbb build_type=RelWithDebInfo' || return 1
+    spack develop --no-modify-concrete-specs --path "mfa-${mfa_version}" \
+        "mfa@${mfa_version}~examples~tests thread=tbb build_type=RelWithDebInfo" || return 1
 
     # This project owns the environment's root specs. Reset roots left by older
     # versions of this installer without uninstalling packages from Spack.
     spack remove --all || return 1
-    spack add 'mfa-remap@master build_type=RelWithDebInfo' || return 1
+    spack add "mfa-remap@master build_type=RelWithDebInfo ^mfa@${mfa_version}" || return 1
     spack add 'mpich@4' || return 1
 
     printf 'Concretizing and installing %s.\n' "${environment_name}"

@@ -28,6 +28,7 @@ class RemapOutput
         const std::vector<int>& sourceElementLevels,
         const std::vector<std::vector<int>>& sourceCellIDs,
         const std::vector<char>& sourceElementIsCore,
+        const std::vector<char>& sourceElementIsHeldOut,
         const std::vector<T>& sourceCoverageFractions,
         const std::vector<int>& sourceCoverageClasses,
         const std::vector<char>& sourcePointEligible,
@@ -43,6 +44,7 @@ class RemapOutput
         sourceElementLevels_(sourceElementLevels),
         sourceCellIDs_(sourceCellIDs),
         sourceElementIsCore_(sourceElementIsCore),
+        sourceElementIsHeldOut_(sourceElementIsHeldOut),
         sourceCoverageFractions_(sourceCoverageFractions),
         sourceCoverageClasses_(sourceCoverageClasses),
         sourcePointEligible_(sourcePointEligible),
@@ -167,6 +169,19 @@ class RemapOutput
             variableNames_.size(), std::vector<DistributionMetric>(maximumLevel_ + 1));
         std::vector<std::vector<DistributionMetric>> core(
             variableNames_.size(), std::vector<DistributionMetric>(maximumLevel_ + 1));
+        const bool hasHoldout =
+            sourceElementIsHeldOut_.size() == selectedSourceElements_.size() &&
+            std::any_of(sourceElementIsHeldOut_.begin(), sourceElementIsHeldOut_.end(),
+                        [](char flag) { return flag != 0; });
+        std::vector<std::vector<DistributionMetric>> trainCore;
+        std::vector<std::vector<DistributionMetric>> holdoutCore;
+        if (hasHoldout)
+        {
+            trainCore.assign(variableNames_.size(),
+                             std::vector<DistributionMetric>(maximumLevel_ + 1));
+            holdoutCore.assign(variableNames_.size(),
+                               std::vector<DistributionMetric>(maximumLevel_ + 1));
+        }
 
         for (size_t element = 0; element < sourceElementLevels_.size(); ++element)
         {
@@ -185,6 +200,13 @@ class RemapOutput
                     {
                         updateDistributionMetric(core[variable][0], original, reconstructed);
                         updateDistributionMetric(core[variable][level + 1], original, reconstructed);
+                        if (hasHoldout)
+                        {
+                            auto& bucket = sourceElementIsHeldOut_[element] ?
+                                holdoutCore[variable] : trainCore[variable];
+                            updateDistributionMetric(bucket[0], original, reconstructed);
+                            updateDistributionMetric(bucket[level + 1], original, reconstructed);
+                        }
                     }
                 }
             }
@@ -209,12 +231,26 @@ class RemapOutput
                                     all[variable][0]);
             writeDistributionMetric(metrics, variableNames_[variable], "core", "overall",
                                     core[variable][0]);
+            if (hasHoldout)
+            {
+                writeDistributionMetric(metrics, variableNames_[variable], "train_core", "overall",
+                                        trainCore[variable][0]);
+                writeDistributionMetric(metrics, variableNames_[variable], "holdout_core", "overall",
+                                        holdoutCore[variable][0]);
+            }
             for (int level = 0; level < maximumLevel_; ++level)
             {
                 writeDistributionMetric(metrics, variableNames_[variable], "all",
                                         std::to_string(level), all[variable][level + 1]);
                 writeDistributionMetric(metrics, variableNames_[variable], "core",
                                         std::to_string(level), core[variable][level + 1]);
+                if (hasHoldout)
+                {
+                    writeDistributionMetric(metrics, variableNames_[variable], "train_core",
+                                            std::to_string(level), trainCore[variable][level + 1]);
+                    writeDistributionMetric(metrics, variableNames_[variable], "holdout_core",
+                                            std::to_string(level), holdoutCore[variable][level + 1]);
+                }
             }
             const auto& metric = core[variable][0];
             fmt::print(stderr,
@@ -226,8 +262,111 @@ class RemapOutput
                        percentile(metric.absoluteErrors, 0.99),
                        *std::max_element(metric.absoluteErrors.begin(),
                                          metric.absoluteErrors.end()));
+            if (hasHoldout && holdoutCore[variable][0].count > 0)
+            {
+                const auto& h = holdoutCore[variable][0];
+                const T range = core[variable][0].originalMax - core[variable][0].originalMin;
+                const T hRmse = std::sqrt(h.sumSquaredError / h.count);
+                fmt::print(stderr,
+                           "Holdout validation '{}': holdout_core count={} bias={} RMSE={} "
+                           "nrmse_core_range={} p99_abs={} max_abs={}\n",
+                           variableNames_[variable], h.count,
+                           h.sumError / h.count, hRmse,
+                           range > 0 ? hRmse / range : std::numeric_limits<T>::quiet_NaN(),
+                           percentile(h.absoluteErrors, 0.99),
+                           *std::max_element(h.absoluteErrors.begin(), h.absoluteErrors.end()));
+            }
         }
         fmt::print(stderr, "Wrote source reconstruction metrics to '{}'.\n", filename);
+    }
+
+    void writeTargetFieldMetrics(const std::string& filename)
+    {
+        if (!forwardApproximation_ || !sourceInput_)
+        {
+            fmt::print(stderr, "ERROR: Forward approximation and source input required for target metrics.\n");
+            std::exit(1);
+        }
+
+        std::vector<T> coreMin(variableNames_.size(), std::numeric_limits<T>::max());
+        std::vector<T> coreMax(variableNames_.size(), std::numeric_limits<T>::lowest());
+        for (size_t element = 0; element < sourceElementLevels_.size(); ++element)
+        {
+            if (!sourceElementIsCore_[element])
+                continue;
+            for (int level = 0; level < sourceElementLevels_[element]; ++level)
+            {
+                const int point = sourceCellIDs_[element][level];
+                for (int variable = 0; variable < variableNames_.size(); ++variable)
+                {
+                    const T val = sourceInput_->domain(point, geometryDimension_ + variable);
+                    coreMin[variable] = std::min(coreMin[variable], val);
+                    coreMax[variable] = std::max(coreMax[variable], val);
+                }
+            }
+        }
+
+        std::ofstream out(filename);
+        if (!out)
+        {
+            fmt::print(stderr, "ERROR: Failed to open target field metrics file '{}'.\n", filename);
+            std::exit(1);
+        }
+        out << "variable,count,target_min,target_max,target_mean,target_std,"
+               "core_source_min,core_source_max,below_min_count,above_max_count,"
+               "out_of_range_count,out_of_range_fraction,max_undershoot,max_overshoot\n";
+        out << std::setprecision(17);
+
+        const size_t npts = static_cast<size_t>(forwardApproximation_->npts);
+        for (int variable = 0; variable < variableNames_.size(); ++variable)
+        {
+            T tMin = std::numeric_limits<T>::max();
+            T tMax = std::numeric_limits<T>::lowest();
+            double sum = 0.0;
+            long belowCount = 0;
+            long aboveCount = 0;
+            const auto col = forwardApproximation_->domain.col(geometryDimension_ + variable);
+            for (size_t i = 0; i < npts; ++i)
+            {
+                const T v = col(i);
+                if (!std::isfinite(v))
+                {
+                    fmt::print(stderr, "ERROR: Non-finite decoded target value for '{}' at point {}.\n",
+                               variableNames_[variable], i);
+                    std::exit(1);
+                }
+                tMin = std::min(tMin, v);
+                tMax = std::max(tMax, v);
+                sum += static_cast<double>(v);
+                if (v < coreMin[variable])
+                    belowCount++;
+                else if (v > coreMax[variable])
+                    aboveCount++;
+            }
+            const double mean = sum / static_cast<double>(npts);
+            double sumSq = 0.0;
+            for (size_t i = 0; i < npts; ++i)
+            {
+                const double d = static_cast<double>(col(i)) - mean;
+                sumSq += d * d;
+            }
+            const double stddev = std::sqrt(sumSq / static_cast<double>(npts));
+            const long oorCount = belowCount + aboveCount;
+            const double oorFrac = static_cast<double>(oorCount) / static_cast<double>(npts);
+            const T maxUndershoot = std::max<T>(0, coreMin[variable] - tMin);
+            const T maxOvershoot = std::max<T>(0, tMax - coreMax[variable]);
+            out << variableNames_[variable] << ',' << npts << ',' << tMin << ',' << tMax << ','
+                << mean << ',' << stddev << ',' << coreMin[variable] << ',' << coreMax[variable]
+                << ',' << belowCount << ',' << aboveCount << ',' << oorCount << ',' << oorFrac
+                << ',' << maxUndershoot << ',' << maxOvershoot << '\n';
+            fmt::print(stderr,
+                       "Target field '{}': count={} range=[{:.6f}, {:.6f}] (core source [{:.6f}, {:.6f}]) "
+                       "oor={} ({:.4f}%) max_undershoot={:.6f} max_overshoot={:.6f}\n",
+                       variableNames_[variable], npts, tMin, tMax,
+                       coreMin[variable], coreMax[variable], oorCount, 100.0 * oorFrac,
+                       maxUndershoot, maxOvershoot);
+        }
+        fmt::print(stderr, "Wrote target field metrics to '{}'.\n", filename);
     }
 
     void writeEligibilityTags(int profileLength, const std::vector<int>& levelEligibility,
@@ -623,6 +762,7 @@ class RemapOutput
     const std::vector<int>& sourceElementLevels_;
     const std::vector<std::vector<int>>& sourceCellIDs_;
     const std::vector<char>& sourceElementIsCore_;
+    const std::vector<char>& sourceElementIsHeldOut_;
     const std::vector<T>& sourceCoverageFractions_;
     const std::vector<int>& sourceCoverageClasses_;
     const std::vector<char>& sourcePointEligible_;

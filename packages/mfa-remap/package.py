@@ -22,7 +22,7 @@ class MfaRemap(CMakePackage):
         values=("Debug", "Release", "RelWithDebInfo", "MinSizeRel"),
     )
 
-    depends_on("mfa@master~examples~tests thread=tbb", type=("build", "link"))
+    depends_on("mfa@master,pointset-value-decode~examples~tests thread=tbb", type=("build", "link"))
     depends_on("mpi", type=("build", "link"))
     depends_on("hdf5@1.14+mpi+hl", type=("build", "link"))
     depends_on("highfive+mpi", type=("build", "link"))

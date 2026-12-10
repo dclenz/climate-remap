@@ -28,11 +28,17 @@ Run the installer from the project checkout:
 - Creates or updates the managed environment `mfa-remap-env`.
 - Registers this checkout as an environment-local Spack package repository.
 - Configures this checkout as the `mfa-remap` develop source.
-- Configures MFA in develop mode.
+- Configures MFA in develop mode from the GitHub `codex/pointset-value-decode`
+  branch, using the Spack version `pointset-value-decode`.
 - Selects MPICH 4 as the environment's MPI provider.
 - Concretizes and installs `mfa-remap` and its dependencies.
 
 The installer derives the project path from its own location, so it can also be invoked with an absolute path from another directory.
+
+Use `MFA_VERSION=master ./create-env.sh` to build against MFA master for
+comparison. Each version uses its own checkout inside the Spack environment.
+The installer reuses an existing checkout for that version, so use Git in that
+checkout to update its revision before rebuilding.
 
 ## Activate The Environment
 

@@ -51,6 +51,10 @@ struct RoundTripOptions
     int sourceOnly = 0;
     int serializeForward = 1;
     int serializeReverse = 1;
+    int writeForwardH5M = 1;
+    int allowUnregularized = 0;
+    real_t holdoutFraction = 0;
+    int holdoutSeed = 42;
     int geometryDegree = 1;
     int geometryControlPoints = -1;
 };
@@ -64,6 +68,7 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
     options >> opts::Option('w', "reverse_vars_nctrl", config.reverseControlPoints, " reverse control points; repeat once per dimension");
     options >> opts::Option('b', "regularization", config.forwardRegularization, " forward smoothing parameter");
     options >> opts::Option('a', "reverse_regularization", config.reverseRegularization, " reverse smoothing parameter");
+    options >> opts::Option('U', "allow_unregularized", config.allowUnregularized, " allow regularization == 0 for ablation studies when 1");
     options >> opts::Option('k', "reg1and2", config.forwardRegularizeFirstAndSecond, " forward regularize first and second derivatives when 1");
     options >> opts::Option('j', "reverse_reg1and2", config.reverseRegularizeFirstAndSecond, " reverse regularize first and second derivatives when 1");
     options >> opts::Option('r', "varNames", config.variableNames, " MPAS variable name; repeat for each field");
@@ -77,6 +82,12 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
                             " stop after forward remap and source metrics when 1");
     options >> opts::Option('u', "source_only", config.sourceOnly,
                             " fit/reconstruct source samples without target profiles when 1");
+    options >> opts::Option('W', "write_forward_h5m", config.writeForwardH5M,
+                            " write forward_remap.h5m when 1");
+    options >> opts::Option('H', "holdout_fraction", config.holdoutFraction,
+                            " fraction of core MPAS columns withheld from forward fit in [0, 0.5]");
+    options >> opts::Option('S', "holdout_seed", config.holdoutSeed,
+                            " deterministic RNG seed for core column holdout split");
     options >> opts::Option('i', "serialize_forward", config.serializeForward,
                             " write forward_remap.mfa when 1");
     options >> opts::Option('z', "serialize_reverse", config.serializeReverse,
@@ -121,10 +132,19 @@ bool validateOptions(const RoundTripOptions& config)
     }
     if (!std::isfinite(config.forwardRegularization) ||
         !std::isfinite(config.reverseRegularization) ||
-        config.forwardRegularization <= 0 || config.reverseRegularization <= 0)
+        config.forwardRegularization < 0 || config.reverseRegularization < 0 ||
+        (!config.allowUnregularized &&
+         (config.forwardRegularization == 0 || config.reverseRegularization == 0)))
     {
         fmt::print(stderr,
-                   "ERROR: Forward and reverse regularization strengths must both be positive.\n");
+                   "ERROR: Forward and reverse regularization strengths must both be positive "
+                   "(pass --allow_unregularized 1 to permit 0 for ablation studies).\n");
+        return false;
+    }
+    if (!std::isfinite(config.holdoutFraction) ||
+        config.holdoutFraction < 0 || config.holdoutFraction > 0.5)
+    {
+        fmt::print(stderr, "ERROR: --holdout_fraction must be in [0, 0.5].\n");
         return false;
     }
     if (config.sourceOnly && !config.forwardOnly)
@@ -223,6 +243,8 @@ int main(int argc, char** argv)
     fmt::print(stderr, "MPAS file: {}\nROMS file: {}\n", config.mpasFile, config.romsFile);
     fmt::print(stderr, "Forward-only mode: {}\n", config.forwardOnly != 0);
     fmt::print(stderr, "Source-only mode: {}\n", config.sourceOnly != 0);
+    fmt::print(stderr, "Write forward H5M: {}\n", config.writeForwardH5M != 0);
+    fmt::print(stderr, "Holdout fraction: {} (seed={})\n", config.holdoutFraction, config.holdoutSeed);
     fmt::print(stderr, "Serialize forward MFA: {}\n", config.serializeForward != 0);
     fmt::print(stderr, "Serialize reverse MFA: {}\n", config.serializeReverse != 0);
 
@@ -251,6 +273,8 @@ int main(int argc, char** argv)
     {
         block->verbose = config.verbose;
         block->varNames = config.variableNames;
+        block->holdoutFraction = config.holdoutFraction;
+        block->holdoutSeed = static_cast<unsigned int>(config.holdoutSeed);
         block->configureForRoundTrip();
         block->initMOAB(localComm);
         block->readTargetData<double>(cp, config.romsFile);
@@ -263,6 +287,7 @@ int main(int argc, char** argv)
     init_time = MPI_Wtime() - init_time;
 
     double forward_time = MPI_Wtime();
+    double forward_h5m_time = 0;
     master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink& cp)
     {
         if (config.sourceOnly)
@@ -270,7 +295,13 @@ int main(int argc, char** argv)
         else
         {
             block->remap(cp, forwardInfo);
-            block->writeForwardRemapH5M("forward_remap.h5m");
+            block->writeTargetFieldMetrics("target_field_metrics.csv");
+            if (config.writeForwardH5M)
+            {
+                const double h5mStart = MPI_Wtime();
+                block->writeForwardRemapH5M("forward_remap.h5m");
+                forward_h5m_time = MPI_Wtime() - h5mStart;
+            }
         }
         block->writeSourceReconstructionMetrics("source_reconstruction_metrics.csv");
         block->print_model(cp);
@@ -288,6 +319,7 @@ int main(int argc, char** argv)
     if (config.forwardOnly)
     {
         fmt::print(stderr, "Initialization time: {:.3f} s\n", init_time);
+        fmt::print(stderr, "Forward H5M write time: {:.3f} s\n", forward_h5m_time);
         fmt::print(stderr, "Forward remap and H5M time: {:.3f} s\n", forward_time);
         fmt::print(stderr, "Forward MFA serialization time: {:.3f} s\n",
                    forward_serialization_time);

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -26,6 +27,8 @@ class RemapDomain
         std::vector<std::string> variableNames;
         bool deterministicTargetPlane = false;
         bool combineScienceVariables = false;
+        T holdoutFraction = 0;
+        unsigned int holdoutSeed = 42;
     };
 
     static constexpr int GeometryDimension = 3;
@@ -185,14 +188,22 @@ class RemapDomain
         using Database = typename RemapMeshes<T>::Database;
         int elementCount = meshes_.targetElements().size();
         moab::Tag sshTag = meshes_.targetTag("SSH");
-        moab::Tag bathymetryTag = meshes_.targetTag("bathymetry");
+        moab::Tag bathymetryTag;
+        std::string bathymetryName = "bathymetry";
+        moab::ErrorCode bathyResult =
+            meshes_.target().tag_get_handle(bathymetryName.c_str(), bathymetryTag);
+        if (bathyResult != moab::MB_SUCCESS)
+        {
+            bathymetryName = "Bathymetry";
+            bathymetryTag = meshes_.targetTag(bathymetryName);
+        }
         moab::Tag locationTag = meshes_.targetTag("ROMS3DLocations");
         const int tagLength = meshes_.tagLength(
             Database::Target, locationTag, "ROMS3DLocations");
         std::vector<T> ssh = meshes_.template readTag<T>(
             Database::Target, sshTag, meshes_.targetElements(), 1, "SSH");
         std::vector<T> bathymetry = meshes_.template readTag<T>(
-            Database::Target, bathymetryTag, meshes_.targetElements(), 1, "bathymetry");
+            Database::Target, bathymetryTag, meshes_.targetElements(), 1, bathymetryName);
         std::vector<T> locations = meshes_.template readTag<T>(
             Database::Target, locationTag, meshes_.targetElements(), tagLength,
             "ROMS3DLocations");
@@ -250,6 +261,7 @@ class RemapDomain
         if (configuration_.verbose >= 2)
             fmt::print(stderr, "Setting source parameters\n");
         sourceInput_->set_custom_params_unstructured(sourceParams, 1e-6);
+        buildHoldoutSplit(sourceParams);
         if (configuration_.verbose >= 2)
             fmt::print(stderr, "Setting target parameters\n");
         targetInput_->set_custom_params_unstructured(targetParams, 1e-6);
@@ -271,6 +283,7 @@ class RemapDomain
         sourceParams.col(2) =
             (sourceHeights_.array() - minHeight_) / (maxHeight_ - minHeight_);
         sourceInput_->set_custom_params_unstructured(sourceParams, 1e-6);
+        buildHoldoutSplit(sourceParams);
     }
 
     void classifySourceCoverage()
@@ -292,8 +305,9 @@ class RemapDomain
     }
 
     mfa::PointSet<T>& sourceInput() { return *sourceInput_; }
+    mfa::PointSet<T>& sourceFitInput() { return trainSourceInput_ ? *trainSourceInput_ : *sourceInput_; }
     mfa::PointSet<T>& targetInput() { return *targetInput_; }
-    std::unique_ptr<mfa::PointSet<T>> releaseSource() { return std::move(sourceInput_); }
+    std::unique_ptr<mfa::PointSet<T>> releaseSource() { trainSourceInput_.reset(); return std::move(sourceInput_); }
     std::unique_ptr<mfa::PointSet<T>> releaseTarget() { return std::move(targetInput_); }
     const VectorX<T>& targetHeights() const { return targetHeights_; }
     const std::vector<T>& sourceLevelMeanHeights() const { return sourceLevelMeanHeights_; }
@@ -303,6 +317,7 @@ class RemapDomain
     const std::vector<int>& sourceElementLevels() const { return sourceElementLevels_; }
     const std::vector<std::vector<int>>& sourceCellIDs() const { return sourceCellIDs_; }
     const std::vector<char>& sourceElementIsCore() const { return sourceElementIsCore_; }
+    const std::vector<char>& sourceElementIsHeldOut() const { return sourceElementIsHeldOut_; }
     const std::vector<T>& sourceCoverageFractions() const { return sourceCoverageFractions_; }
     const std::vector<int>& sourceCoverageClasses() const { return sourceCoverageClasses_; }
     const std::vector<char>& sourcePointEligible() const { return sourcePointEligible_; }
@@ -557,9 +572,76 @@ class RemapDomain
         }
     }
 
+    void buildHoldoutSplit(const MatrixX<T>& sourceParams)
+    {
+        sourceElementIsHeldOut_.assign(numSourceElements_, 0);
+        trainSourceInput_.reset();
+        if (configuration_.holdoutFraction <= 0)
+            return;
+
+        std::vector<int> coreIndices;
+        coreIndices.reserve(numSourceElements_);
+        for (int i = 0; i < numSourceElements_; ++i)
+        {
+            if (sourceElementIsCore_[i])
+                coreIndices.push_back(i);
+        }
+        const size_t holdoutColumns = std::max<size_t>(
+            1, static_cast<size_t>(std::llround(configuration_.holdoutFraction * coreIndices.size())));
+        requireState(holdoutColumns < coreIndices.size(),
+                     "Holdout fraction leaves no core columns for training.");
+
+        // Deterministic Fisher-Yates shuffle (compiler-independent)
+        std::mt19937 rng(configuration_.holdoutSeed);
+        for (size_t i = coreIndices.size() - 1; i > 0; --i)
+        {
+            const size_t j = rng() % (i + 1);
+            std::swap(coreIndices[i], coreIndices[j]);
+        }
+        for (size_t i = 0; i < holdoutColumns; ++i)
+            sourceElementIsHeldOut_[coreIndices[i]] = 1;
+
+        int trainPoints = 0;
+        int holdoutPoints = 0;
+        for (int e = 0; e < numSourceElements_; ++e)
+        {
+            if (sourceElementIsHeldOut_[e])
+                holdoutPoints += sourceElementLevels_[e];
+            else
+                trainPoints += sourceElementLevels_[e];
+        }
+        requireState(trainPoints > 0 && holdoutPoints > 0,
+                     "Holdout split produced empty train or holdout point set.");
+
+        trainSourceInput_ = std::make_unique<mfa::PointSet<T>>(
+            ParameterDimension, pointSetModelDimensions(), trainPoints);
+        MatrixX<T> trainParams(trainPoints, ParameterDimension);
+        int dst = 0;
+        for (int e = 0; e < numSourceElements_; ++e)
+        {
+            if (sourceElementIsHeldOut_[e])
+                continue;
+            for (int level = 0; level < sourceElementLevels_[e]; ++level)
+            {
+                const int src = sourceCellIDs_[e][level];
+                trainSourceInput_->domain.row(dst) = sourceInput_->domain.row(src);
+                trainParams.row(dst) = sourceParams.row(src);
+                ++dst;
+            }
+        }
+        trainSourceInput_->set_custom_params_unstructured(trainParams, 1e-6);
+        fmt::print(stderr,
+                   "Column holdout split (fraction={}, seed={}): train_cols={} holdout_core_cols={} "
+                   "(train_pts={} holdout_pts={})\n",
+                   configuration_.holdoutFraction, configuration_.holdoutSeed,
+                   numSourceElements_ - static_cast<int>(holdoutColumns),
+                   static_cast<int>(holdoutColumns), trainPoints, holdoutPoints);
+    }
+
     RemapMeshes<T>& meshes_;
     Configuration configuration_;
     std::unique_ptr<mfa::PointSet<T>> sourceInput_;
+    std::unique_ptr<mfa::PointSet<T>> trainSourceInput_;
     std::unique_ptr<mfa::PointSet<T>> targetInput_;
     mfa::AffMap<T> planeMap_;
     mfa::BoundingSpace<T> targetBoundingSpace_;
@@ -581,6 +663,7 @@ class RemapDomain
     std::vector<int> sourceElementLevels_;
     std::vector<std::vector<int>> sourceCellIDs_;
     std::vector<char> sourceElementIsCore_;
+    std::vector<char> sourceElementIsHeldOut_;
     std::vector<T> sourceCoverageFractions_;
     std::vector<int> sourceCoverageClasses_;
     std::vector<char> sourcePointEligible_;

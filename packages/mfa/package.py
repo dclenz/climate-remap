@@ -14,6 +14,7 @@ class Mfa(CMakePackage):
     git = "https://github.com/tpeterka/mfa.git"
 
     version("master", branch="master")
+    version("pointset-value-decode", branch="codex/pointset-value-decode")
 
     variant(
         "build_type",

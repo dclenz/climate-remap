@@ -15,14 +15,20 @@ salinity, and regularization strength `1` on both legs.
 
 The old flat `runs/` artifacts predated machine-readable provenance and were removed.
 The table preserves their regularized summary as a historical reference, not a
-fully reproducible run bundle. The current candidate was produced after rebuilding
-the updated MFA develop source. Its manifest-bearing output is
-`runs/forward-study-roundtrip-regression`, which is ignored by Git. The forward
-field is numerically identical to the independently produced 11-cubed field from
-the forward-convergence study, so the new source-reconstruction diagnostic did not
-perturb the forward calculation. The changed round-trip result appears in the
-reverse stage and must be reevaluated in the planned reverse-fidelity study before
-this candidate is promoted to an authoritative baseline.
+fully reproducible run bundle. Subsequent error-decomposition analysis
+(`runs/reverse-fidelity-roundtrip-regression/error_decomposition_metrics.csv`)
+resolved the discrepancy: at `11 × 11 × 11` forward controls, the forward
+in-sample reconstruction RMSE on the 210,667 eligible points is itself
+`0.19701 °C` (temperature) and `0.08798` (salinity), with a small reverse-proxy
+component (`0.02435 °C` / `0.00770`). By contrast, `35 × 35 × 35` forward
+controls yield a round-trip RMSE of `0.01661 °C` (temperature) and `0.01706`
+(salinity), closely matching the historical un-provenanced CSV. There was
+therefore no numerical regression in MFA; the historical CSV had been generated
+at higher control resolution before manifests were recorded.
+
+Current Priority 1 validated round-trip and held-out baselines (built with
+`mfa@pointset-value-decode`) are archived in
+`paper/experiments/priority1_scalar_summary.md`.
 
 ## Reproducing A Baseline
 
