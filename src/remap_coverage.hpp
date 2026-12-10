@@ -246,7 +246,6 @@ class CoverageAnalyzer
         return result;
     }
 
-  private:
     struct Point2
     {
         T x;
@@ -264,7 +263,6 @@ class CoverageAnalyzer
 
     using BoostPoint2 = boost::geometry::model::d2::point_xy<T>;
     using BoostPolygon2 = boost::geometry::model::polygon<BoostPoint2>;
-    using BoostMultiPolygon2 = boost::geometry::model::multi_polygon<BoostPolygon2>;
 
     static BoostPolygon2 toBoostPolygon(const std::vector<Point2>& points)
     {
@@ -273,18 +271,6 @@ class CoverageAnalyzer
             boost::geometry::append(polygon.outer(), BoostPoint2(point.x, point.y));
         boost::geometry::correct(polygon);
         return polygon;
-    }
-
-    static T signedPolygonArea(const std::vector<Point2>& polygon)
-    {
-        T area = 0;
-        for (size_t i = 0; i < polygon.size(); i++)
-        {
-            const Point2& a = polygon[i];
-            const Point2& b = polygon[(i + 1) % polygon.size()];
-            area += a.x * b.y - b.x * a.y;
-        }
-        return area * static_cast<T>(0.5);
     }
 
     static Polygon2 projectedElement(
@@ -329,6 +315,21 @@ class CoverageAnalyzer
             polygon.maxY = std::max(polygon.maxY, point.y);
         }
         return polygon;
+    }
+
+  private:
+    using BoostMultiPolygon2 = boost::geometry::model::multi_polygon<BoostPolygon2>;
+
+    static T signedPolygonArea(const std::vector<Point2>& polygon)
+    {
+        T area = 0;
+        for (size_t i = 0; i < polygon.size(); i++)
+        {
+            const Point2& a = polygon[i];
+            const Point2& b = polygon[(i + 1) % polygon.size()];
+            area += a.x * b.y - b.x * a.y;
+        }
+        return area * static_cast<T>(0.5);
     }
 };
 

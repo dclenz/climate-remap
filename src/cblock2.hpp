@@ -38,6 +38,8 @@ struct CBlock2 : public BlockBase<T>
     bool useDeterministicTargetPlane = false;
     bool combineScienceVariables = false;
     bool reverseSerializationActivated = false;
+    T conservationWeight = 0;
+    int conservationTiles = 0;
     T holdoutFraction = 0;
     unsigned int holdoutSeed = 42;
 
@@ -90,6 +92,7 @@ struct CBlock2 : public BlockBase<T>
         configuration.variableNames = varNames;
         configuration.deterministicTargetPlane = useDeterministicTargetPlane;
         configuration.combineScienceVariables = combineScienceVariables;
+        configuration.conservationTiles = conservationTiles;
         configuration.holdoutFraction = holdoutFraction;
         configuration.holdoutSeed = holdoutSeed;
         remapDomain = std::make_unique<RemapDomain<T>>(*remapMeshes, std::move(configuration));
@@ -127,20 +130,14 @@ struct CBlock2 : public BlockBase<T>
     {
         remapDomain->setSourceOnlyParameterization();
         this->setup_MFA(cp, info);
-        remapModels.fitSource(
-            *mfa, remapDomain->sourceFitInput(), remapDomain->sourceInput(), info,
-            parameterDim, geomDim, dumpMatrices, remapDomain->sourceLevelMeanHeights(),
-            remapDomain->minHeight(), remapDomain->maxHeight());
+        remapModels.fitSource(*mfa, *remapDomain, info, dumpMatrices, conservationWeight);
         input = remapDomain->releaseSource().release();
     }
 
     void computeRemap(mfa::MFAInfo& info)
     {
         auto forwardApproximation = remapModels.applyForward(
-            *mfa, remapDomain->sourceFitInput(), remapDomain->sourceInput(),
-            remapDomain->targetInput(), info, parameterDim, geomDim, dumpMatrices,
-            remapDomain->sourceLevelMeanHeights(), remapDomain->minHeight(),
-            remapDomain->maxHeight());
+            *mfa, *remapDomain, info, dumpMatrices, conservationWeight);
 
         using Database = typename RemapMeshes<T>::Database;
         moab::Tag locationTag = remapMeshes->targetTag("ROMS3DLocations");

@@ -12,6 +12,8 @@
 
 #include <mfa/mfa.hpp>
 
+#include "remap_domain.hpp"
+
 // Creates a knot vector that follows the distribution of vertical levels in the ocean mesh.
 // The knots are roughly distributed across the depth levels, so the distribution of knots is
 // consistent with the distribution of levels, even when the number of knots is not equal to
@@ -87,34 +89,13 @@ class RemapModels
     }
 
     std::unique_ptr<mfa::PointSet<T>> applyForward(
-        mfa::MFA<T>& forwardMFA, mfa::PointSet<T>& fitSource, mfa::PointSet<T>& evalSource,
-        mfa::PointSet<T>& target, const mfa::MFAInfo& info, int domDim, int geomDim,
-        bool dumpMatrices, const std::vector<T>& sourceLevelMeanHeights,
-        T minHeight, T maxHeight)
+        mfa::MFA<T>& forwardMFA, RemapDomain<T>& domain, const mfa::MFAInfo& info,
+        bool dumpMatrices, T conservationWeight)
     {
-        if (domDim == 3)
-            applyForwardVerticalKnots(forwardMFA, sourceLevelMeanHeights, minHeight, maxHeight, domDim);
-
+        auto& target = domain.targetInput();
+        const int geomDim = RemapDomain<T>::GeometryDimension;
         auto forwardApprox = std::make_unique<mfa::PointSet<T>>(target.params, target.model_dims());
-        if (dumpMatrices)
-        {
-            forwardMFA.dumpCollocationMatrixEncode(0, &fitSource);
-            forwardMFA.dumpCollocationMatrixDecode(0, forwardApprox.get());
-        }
-
-        const double encodeStart = MPI_Wtime();
-        forwardMFA.FixedEncode(fitSource, info.regularization, info.reg1and2, info.weighted);
-        fmt::print(stderr, "Forward MFA encode time: {:.3f} s\n", MPI_Wtime() - encodeStart);
-
-        source_reconstruction = std::make_unique<mfa::PointSet<T>>(
-            evalSource.params, evalSource.model_dims());
-        source_reconstruction->domain.leftCols(geomDim) =
-            evalSource.domain.leftCols(geomDim);
-        const double sourceDecodeStart = MPI_Wtime();
-        for (int varIdx = 0; varIdx < forwardMFA.nvars(); varIdx++)
-            forwardMFA.DecodeVar(varIdx, *source_reconstruction);
-        fmt::print(stderr, "Forward MFA source reconstruction decode time: {:.3f} s\n",
-                   MPI_Wtime() - sourceDecodeStart);
+        fitSource(forwardMFA, domain, info, dumpMatrices, conservationWeight, forwardApprox.get());
 
         forwardApprox->domain.leftCols(geomDim) = target.domain.leftCols(geomDim);
         const double decodeStart = MPI_Wtime();
@@ -134,21 +115,33 @@ class RemapModels
         return forwardApprox;
     }
 
-    void fitSource(mfa::MFA<T>& forwardMFA, mfa::PointSet<T>& fitSourceData,
-                   mfa::PointSet<T>& evalSourceData,
-                   const mfa::MFAInfo& info, int domDim, int geomDim,
-                   bool dumpMatrices,
-                   const std::vector<T>& sourceLevelMeanHeights,
-                   T minHeight, T maxHeight)
+    void fitSource(mfa::MFA<T>& forwardMFA, RemapDomain<T>& domain,
+                   const mfa::MFAInfo& info, bool dumpMatrices,
+                   T conservationWeight, mfa::PointSet<T>* target = nullptr)
     {
-        if (domDim == 3)
+        auto& fitSourceData = domain.sourceFitInput();
+        auto& evalSourceData = domain.sourceInput();
+        const int geomDim = RemapDomain<T>::GeometryDimension;
+        if (forwardMFA.dom_dim == 3)
             applyForwardVerticalKnots(
-                forwardMFA, sourceLevelMeanHeights, minHeight, maxHeight, domDim);
+                forwardMFA, domain.sourceLevelMeanHeights(),
+                domain.minHeight(), domain.maxHeight(), forwardMFA.dom_dim);
         if (dumpMatrices)
+        {
             forwardMFA.dumpCollocationMatrixEncode(0, &fitSourceData);
+            if (target)
+                forwardMFA.dumpCollocationMatrixDecode(0, target);
+        }
 
         const double encodeStart = MPI_Wtime();
-        forwardMFA.FixedEncode(fitSourceData, info.regularization, info.reg1and2, info.weighted);
+        const auto conservation = domain.conservationGeometry();
+        if (conservation.tilesPerAxis > 0)
+            remap_conservation::encode(forwardMFA, fitSourceData, evalSourceData, info,
+                                       conservationWeight, conservation,
+                                       domain.sourceCellIDs(), domain.sourceElementIsHeldOut(),
+                                       domain.variableNames());
+        else
+            forwardMFA.FixedEncode(fitSourceData, info.regularization, info.reg1and2, info.weighted);
         fmt::print(stderr, "Forward MFA encode time: {:.3f} s\n",
                    MPI_Wtime() - encodeStart);
 

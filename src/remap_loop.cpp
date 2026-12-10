@@ -43,6 +43,8 @@ struct RoundTripOptions
     };
     real_t forwardRegularization = 1;
     real_t reverseRegularization = 1;
+    real_t conservationWeight = 0;
+    int conservationTiles = 0;
     int forwardRegularizeFirstAndSecond = 0;
     int reverseRegularizeFirstAndSecond = 0;
     int verbose = 1;
@@ -68,6 +70,10 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
     options >> opts::Option('w', "reverse_vars_nctrl", config.reverseControlPoints, " reverse control points; repeat once per dimension");
     options >> opts::Option('b', "regularization", config.forwardRegularization, " forward smoothing parameter");
     options >> opts::Option('a', "reverse_regularization", config.reverseRegularization, " reverse smoothing parameter");
+    options >> opts::Option('C', "conservation_weight", config.conservationWeight,
+                            " forward wet-patch mean penalty relative to pointwise MSE");
+    options >> opts::Option('P', "conservation_tiles", config.conservationTiles,
+                            " tiles per horizontal axis (1 for global only, 0 skips diagnostics by default)");
     options >> opts::Option('U', "allow_unregularized", config.allowUnregularized, " allow regularization == 0 for ablation studies when 1");
     options >> opts::Option('k', "reg1and2", config.forwardRegularizeFirstAndSecond, " forward regularize first and second derivatives when 1");
     options >> opts::Option('j', "reverse_reg1and2", config.reverseRegularizeFirstAndSecond, " reverse regularize first and second derivatives when 1");
@@ -152,6 +158,13 @@ bool validateOptions(const RoundTripOptions& config)
         fmt::print(stderr, "ERROR: --source_only 1 requires --forward_only 1.\n");
         return false;
     }
+    if (!std::isfinite(config.conservationWeight) || config.conservationWeight < 0 ||
+        config.conservationTiles < 0 || config.conservationTiles > 46340)
+    {
+        fmt::print(stderr, "ERROR: Conservation needs a nonnegative finite weight "
+                           "and a tile count in [0, 46340].\n");
+        return false;
+    }
     return true;
 }
 
@@ -220,6 +233,8 @@ int main(int argc, char** argv)
     }
     if (!validateOptions(config))
         return 1;
+    if (config.conservationWeight > 0 && config.conservationTiles == 0)
+        config.conservationTiles = 1;
 
     const int pointDimension = 3 + config.variableNames.size();
     fmt::print(stderr, "--------- Round-Trip MFA Settings ----------\n");
@@ -227,6 +242,9 @@ int main(int argc, char** argv)
     fmt::print(stderr, "Forward controls: {}\n", mfa::print_vec(config.forwardControlPoints));
     fmt::print(stderr, "Forward regularization: {} (first_and_second={})\n",
                config.forwardRegularization, config.forwardRegularizeFirstAndSecond);
+    if (config.conservationTiles > 0)
+        fmt::print(stderr, "Forward conservation weight: {} (tiles per axis={})\n",
+                   config.conservationWeight, config.conservationTiles);
     fmt::print(stderr, "Reverse degree: {}\n", config.reverseDegree);
     fmt::print(stderr, "Reverse controls: {}\n", mfa::print_vec(config.reverseControlPoints));
     fmt::print(stderr, "Reverse regularization: {} (first_and_second={})\n",
@@ -273,6 +291,8 @@ int main(int argc, char** argv)
     {
         block->verbose = config.verbose;
         block->varNames = config.variableNames;
+        block->conservationWeight = config.conservationWeight;
+        block->conservationTiles = config.conservationTiles;
         block->holdoutFraction = config.holdoutFraction;
         block->holdoutSeed = static_cast<unsigned int>(config.holdoutSeed);
         block->configureForRoundTrip();
@@ -290,18 +310,26 @@ int main(int argc, char** argv)
     double forward_h5m_time = 0;
     master.foreach([&](RemapBlock* block, const diy::Master::ProxyWithLink& cp)
     {
-        if (config.sourceOnly)
-            block->fitSourceOnly(cp, forwardInfo);
-        else
+        try
         {
-            block->remap(cp, forwardInfo);
-            block->writeTargetFieldMetrics("target_field_metrics.csv");
-            if (config.writeForwardH5M)
+            if (config.sourceOnly)
+                block->fitSourceOnly(cp, forwardInfo);
+            else
             {
-                const double h5mStart = MPI_Wtime();
-                block->writeForwardRemapH5M("forward_remap.h5m");
-                forward_h5m_time = MPI_Wtime() - h5mStart;
+                block->remap(cp, forwardInfo);
+                block->writeTargetFieldMetrics("target_field_metrics.csv");
+                if (config.writeForwardH5M)
+                {
+                    const double h5mStart = MPI_Wtime();
+                    block->writeForwardRemapH5M("forward_remap.h5m");
+                    forward_h5m_time = MPI_Wtime() - h5mStart;
+                }
             }
+        }
+        catch (const std::exception& error)
+        {
+            fmt::print(stderr, "ERROR: {}\n", error.what());
+            MPI_Abort(localComm, 1);
         }
         block->writeSourceReconstructionMetrics("source_reconstruction_metrics.csv");
         block->print_model(cp);

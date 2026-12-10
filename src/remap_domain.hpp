@@ -14,6 +14,7 @@
 #include <diy/master.hpp>
 #include <mfa/mfa.hpp>
 
+#include "remap_conservation.hpp"
 #include "remap_coverage.hpp"
 #include "remap_meshes.hpp"
 
@@ -27,6 +28,7 @@ class RemapDomain
         std::vector<std::string> variableNames;
         bool deterministicTargetPlane = false;
         bool combineScienceVariables = false;
+        int conservationTiles = 0;
         T holdoutFraction = 0;
         unsigned int holdoutSeed = 42;
     };
@@ -121,6 +123,8 @@ class RemapDomain
         minSourceHeight_ = std::numeric_limits<T>::max();
         maxSourceHeight_ = std::numeric_limits<T>::lowest();
         sourceHeights_.resize(numSourceCells_);
+        if (configuration_.conservationTiles > 0)
+            conservationLayers_.resize(numSourceCells_);
         std::vector<T> heightSums(maxLevel_, 0.0);
         std::vector<int> heightCounts(maxLevel_, 0);
         std::vector<V> centroid(GeometryDimension);
@@ -154,6 +158,11 @@ class RemapDomain
                 T layerThickness = thickness[elementID * tagLength + level];
                 const T top = level == 0 ? ssh[elementID] : -cumulativeThickness;
                 const T bottom = -(cumulativeThickness + layerThickness);
+                if (!conservationLayers_.empty())
+                {
+                    const T nativeTop = ssh[elementID] - cumulativeThickness;
+                    conservationLayers_[cellID] = {nativeTop - layerThickness, nativeTop, layerThickness};
+                }
                 T axialCentroid = 0.5 * (top + bottom);
                 for (int k = 0; k < GeometryDimension; k++)
                     sourceInput_->domain(cellID, k) =
@@ -302,6 +311,76 @@ class RemapDomain
                    "MPAS wet-ROMS coverage: full={} partial={} uncovered={} halo={}; eligible active levels={}\n",
                    result.fullCount, result.partialCount, result.uncoveredCount, result.haloCount,
                    result.eligiblePointCount);
+    }
+
+    ConservationGeometry<T> conservationGeometry()
+    {
+        ConservationGeometry<T> geometry;
+        const int tiles = configuration_.conservationTiles;
+        if (tiles == 0)
+            return geometry;
+        geometry.tilesPerAxis = tiles;
+        geometry.minHeight = minHeight_;
+        geometry.maxHeight = maxHeight_;
+        geometry.layers = std::move(conservationLayers_);
+        geometry.footprints.resize(selectedSourceElements_.size());
+
+        using Geometry = CoverageAnalyzer<T>;
+        using Point = typename Geometry::BoostPoint2;
+        using Box = boost::geometry::model::box<Point>;
+        const auto& mins = totalBoundingSpace_.refMins;
+        const VectorX<T> extents = totalBoundingSpace_.refMaxs - mins;
+        const auto& basis = totalBoundingSpace_.spaceTransform.mat;
+        const T areaScale = extents(0) * extents(1) *
+            std::sqrt((basis.transpose() * basis).determinant());
+        const auto tileOf = [tiles](T coordinate)
+        {
+            return std::min(tiles - 1, static_cast<int>(std::clamp(coordinate, T(0), T(1)) * tiles));
+        };
+
+        size_t column = 0;
+        for (const auto element : selectedSourceElements_)
+        {
+            auto& pieces = geometry.footprints[column];
+            if (!sourceElementIsCore_[column++])
+                continue;
+            auto footprint = Geometry::projectedElement(&meshes_.source(), element, T(1),
+                                                        totalBoundingSpace_);
+            for (auto& xy : footprint.points)
+            {
+                xy.x = (xy.x - mins(0)) / extents(0);
+                xy.y = (xy.y - mins(1)) / extents(1);
+            }
+            const auto polygon = Geometry::toBoostPolygon(footprint.points);
+            const int x0 = tileOf((footprint.minX - mins(0)) / extents(0));
+            const int x1 = tileOf((footprint.maxX - mins(0)) / extents(0));
+            const int y0 = tileOf((footprint.minY - mins(1)) / extents(1));
+            const int y1 = tileOf((footprint.maxY - mins(1)) / extents(1));
+
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x)
+                {
+                    const T left = T(x) / tiles;
+                    const T right = T(x + 1) / tiles;
+                    const T bottom = T(y) / tiles;
+                    const T top = T(y + 1) / tiles;
+                    const Box tile(Point(left, bottom), Point(right, top));
+                    std::vector<typename Geometry::BoostPolygon2> intersections;
+                    boost::geometry::intersection(polygon, tile, intersections);
+                    for (const auto& part : intersections)
+                    {
+                        const T area = std::abs(boost::geometry::area(part)) * areaScale;
+                        if (area == 0)
+                            continue;
+                        Point center;
+                        boost::geometry::centroid(part, center);
+                        pieces.push_back({y * tiles + x,
+                                          std::clamp(center.x(), left, right),
+                                          std::clamp(center.y(), bottom, top), area});
+                    }
+                }
+        }
+        return geometry;
     }
 
     mfa::PointSet<T>& sourceInput() { return *sourceInput_; }
@@ -648,6 +727,7 @@ class RemapDomain
     mfa::BoundingSpace<T> sourceBoundingSpace_;
     mfa::BoundingSpace<T> totalBoundingSpace_;
     VectorX<T> sourceHeights_;
+    std::vector<ConservationLayer<T>> conservationLayers_;
     VectorX<T> targetHeights_;
     std::vector<T> sourceLevelMeanHeights_;
     T minHeight_;
