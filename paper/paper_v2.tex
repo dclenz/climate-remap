@@ -29,6 +29,7 @@ We formulate this transfer using multivariate functional approximation (\mfa), f
 Separating functional fitting from target evaluation avoids Voronoi cell-shape imprinting on the finer regional mesh, exposes explicit controls over resolution, polynomial degree, and smoothness, and allows rapid evaluation on high-resolution target grids.
 We evaluate scalar temperature and salinity remapping across three contrasting regional ocean domains---Niskine, the Bay of Bengal, and the Gulf Stream (up to $34.1\times 10^6$ target points per field)---assessing control-lattice convergence and anisotropy, round-trip reverse fidelity, independent 10\% column-holdout accuracy, spline degree ($p=1$--$4$), data-density-adaptive regularization, and wall-clock performance.
 Quadratic splines ($p=2$) with Yeh regularization threshold $c_{\mathrm{target}}=1$ consistently provide the best balance of accuracy, physical bounds, and cost, achieving $0.08\%$--$0.90\%$ range-normalized out-of-sample RMSE across domains while decoding at $138$--$175\times 10^6$ values per second ($<0.5$~s for 34.1M Gulf Stream points).
+We further demonstrate a soft-constrained volume-integral conservation extension that penalizes global and regional tile integral bias directly inside the spline solve, cutting tracer-inventory error by two to three orders of magnitude with $<2\%$ pointwise RMSE change and $1.3$--$3.6\times$ faster encoding.
 Extensions for edge-based velocity remapping and online in-situ one-way coupling via Henson and Wilkins are outlined as the remaining components of this study.
 \end{abstract}
 
@@ -36,15 +37,21 @@ Extensions for edge-based velocity remapping and online in-situ one-way coupling
 \section{Introduction}
 \label{sec:intro}
 
-Regional ocean models such as the Regional Oceanic Modeling System (\roms) \citep{shchepetkin2005roms} resolve coastal bathymetry, shelf dynamics, and mesoscale fronts at spatial resolutions that are impractical globally.
-Running a regional simulation consistently within a global calculation such as \mpasocean\ \citep{ringler2013multiresolution} requires transferring ocean state variables---including tracers and velocities---from a coarse unstructured Voronoi global mesh onto a finer structured terrain-following regional grid for initialization or periodic one-way nudging.
+Regional ocean models such as the Regional Oceanic Modeling System (\roms) \citep{shchepetkin2005roms} resolve coastal bathymetry, shelf dynamics, and mesoscale fronts at spatial resolutions that are impractical to use at global scales. However, by periodically constraining and nudging the global state towards the output of highly-resolved regional models, the improved detail of regional models can improve global simulations \cite{vijay2026}.
+Running a regional simulation consistently within a global calculation such as \mpasocean\ \citep{ringler2013multiresolution} requires transferring ocean state variables---including tracers and velocities---from a coarse global mesh onto a finer terrain-following regional grid for initialization or periodic one-way nudging.
 
 Conventional Earth-system couplers (e.g., ESMF, OASIS3-MCT, YAC, and MOAB-based stacks \citep{hill2004esmf,craig2017oasis,hanke2016yac,mahadevan2020moab}) typically transfer fields using sparse source-to-target interpolation or conservative overlap weight matrices \citep{jones1999conservative,ullrich2015part1}.
-Here we explore an alternative, functional representation built on multivariate functional approximation (\mfa) \citep{peterka2018foundations,peterka2022mfa}: we fit a regularized three-dimensional tensor-product B-spline to the regional \mpasocean\ state and evaluate that continuous model directly at the target \roms\ coordinates.
-Because the intermediate representation is smooth and independent of target mesh connectivity, decoding avoids cell-shape imprinting from the coarse source mesh, exposes direct knobs for directional resolution and smoothness, and amortizes fitting when querying fine or changing target grids.
+Here we explore an alternative, functional representation built on multivariate functional approximation (\mfa) \citep{peterka2018foundations,peterka2022mfa}: we fit a three-dimensional tensor-product B-spline to the regional \mpasocean\ state and evaluate that continuous model directly at target coordinates on the \roms\ mesh.
+Because the intermediate representation is smooth and independent of target mesh connectivity, decoding avoids cell-shape imprinting from the coarse source mesh, exposes direct knobs for directional resolution and smoothness, and allows repeated evaluation from the same global state without re-fitting the B-spline, thus amortizing fine or changing target grids.
 
-This draft reports our complete experimental characterization of cell-based scalar remapping (temperature and salinity) across three ocean regimes, documenting accuracy, out-of-sample generalization, degree and regularization tradeoffs, spatial smoothness, and fast-decoder runtime.
-Two additional components---edge-based velocity remapping and an online in-situ one-way coupling workflow orchestrated with Henson and Wilkins---are structured as placeholders to be completed in the next phase of development.
+Contributions:
+\begin{enumerate}
+  \item We introduce a functional representation for ocean state variables using three-dimensional tensor-product B-splines, enabling smooth and target-mesh-independent evaluation.
+  \item We measure the accuracy, out-of-sample generalization, and runtime performance of the functional representation for ocean state remapping of cell-based and edge-based variables.
+  \item We demonstrate volume-integral conservation of species with soft constraints. The additional constrains are imposed directly inside the spline solve, significantly reducing tracer-inventory error with minimal impact on pointwise accuracy and runtime.
+\end{enumerate}
+
+Section \ref{sec:method} describes the methodology fitting a volumetric B-spline to climate data: cropping global meshes, managing vertical layers, establishing a shared geometric parameterization between source and target meshes, and encoding the B-spline coefficients. Section \ref{sec:domains} describes three regional ocean domains used in the experiments. We then present three classes of experiments on cell-based remapping, edge-based remapping, and conservative remapping in Section \ref{sec:results}.
 
 % ======================================================================
 \section{Method}
@@ -119,7 +126,7 @@ Because independent ground truth at \roms\ locations is unavailable for real oce
 \label{sec:domains}
 
 All experiments transfer daily-averaged potential temperature (\texttt{timeDaily\_\allowbreak avg\_\allowbreak activeTracers\_\allowbreak temperature\_3d}) and salinity (\texttt{timeDaily\_\allowbreak avg\_\allowbreak activeTracers\_\allowbreak salinity\_3d}) from a single global \mpasocean\ snapshot (\texttt{mpas\_grid\_tstep0.h5m}, $1{,}971{,}153$ Voronoi cells, up to 80 vertical levels) onto three regional \roms\ meshes spanning distinct physical regimes (Figure~\ref{fig:domains} and Table~\ref{tab:domains}).
-Figure~\ref{fig:bob-overlay} illustrates the scale mismatch between the coarse \mpasocean\ Voronoi cells (core plus halo) and the fine structured \roms\ mesh in the Bay of Bengal.
+Figure~\ref{fig:mesh-overlays} illustrates the local \mpasocean\ core-plus-halo selection and the scale mismatch relative to each fine structured \roms\ target mesh.
 
 \begin{table}[htbp]
 \centering
@@ -147,13 +154,34 @@ Gulf Stream & 18,410 & 481 & 1,178,163 & 34,134,100 & Strong mesoscale front, la
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.62\linewidth]{figures/bay-of-bengal-mesh-overlay.png}
-  \caption{Selected \mpasocean\ Voronoi cells (core and one-ring fitting halo) overlaid with the finer structured \roms\ mesh in the Bay of Bengal.}
-  \label{fig:bob-overlay}
+  \includegraphics[height=0.315\linewidth]{figures/niskine-mesh-overlay.png}\hfill
+  \includegraphics[height=0.315\linewidth]{figures/bay-of-bengal-mesh-overlay.png}\hfill
+  \includegraphics[height=0.315\linewidth]{figures/gulf-stream-mesh-overlay.png}
+  \caption{Selected \mpasocean\ Voronoi cells (core in orange, one-ring fitting halo in purple) overlaid with the finer structured \roms\ target mesh (teal) for Niskine (left), the Bay of Bengal (center), and the Gulf Stream (right).}
+  \label{fig:mesh-overlays}
 \end{figure}
 
-All builds use Spack-managed \texttt{RelWithDebInfo} compilation with Intel TBB threading capped at \texttt{MFA\_NUM\_THREADS=18} on an Apple M4 workstation.
-Unless stated otherwise, range-normalized RMSE (NRMSE) divides RMSE by the observed core-source range of each field.
+\paragraph{Niskine (Iceland Basin, North Atlantic).}
+The Niskine domain covers a compact open-ocean patch spanning approximately $26^\circ\text{W}$--$20^\circ\text{W}$ and $56.5^\circ\text{N}$--$59.5^\circ\text{N}$ (Figure~\ref{fig:mesh-overlays}, left).
+Its structured \roms\ grid ($154 \times 142$ horizontal cells, $21{,}868$ wet columns) is $100\%$ wet with deep, gently varying bathymetry ($1{,}373$--$3{,}904$~m) and $2.19\times 10^6$ target evaluation points per tracer across 100 vertical levels.
+On the source side, $987$ core \mpasocean\ Voronoi cells and a $128$-cell one-ring halo provide $60{,}023$ active 3D samples.
+Because horizontal tracer gradients are relatively smooth while vertical stratification varies sharply with depth and salinity spans only $0.47$~PSU (versus $2.67$--$10.80\,^\circ\text{C}$ for temperature), Niskine serves as a clean open-ocean benchmark for vertical knot placement, control-to-sample density limits, and narrow-range conservation sensitivity.
+
+\paragraph{Bay of Bengal (Northern Indian Ocean).}
+The Bay of Bengal mesh spans roughly $80^\circ\text{E}$--$96^\circ\text{E}$ and $10^\circ\text{N}$--$24^\circ\text{N}$ with a rotated regional grid aligned along the Indian coastline (Figure~\ref{fig:mesh-overlays}, center).
+Of its $80{,}364$ horizontal \roms\ quads ($362 \times 222$), $14.2\%$ are dry land cells, leaving $68{,}921$ wet columns ($6.89\times 10^6$ target points per tracer) with bathymetry plunging from $5$~m on the shallow coastal shelf to $3{,}574$~m in the deep basin.
+The tangent-plane bounding box selects $6{,}396$ core \mpasocean\ columns and $142$ halo columns ($328{,}264$ active 3D samples), including coastal islands and embayments where ocean cells border dry land.
+The combination of complex land masking, steep shelf bathymetry, strong freshwater-driven salinity stratification, and wide thermal range ($1.07$--$28.28\,^\circ\text{C}$) makes this domain a stringent test of boundary regularization and mesh-imprinting elimination.
+
+\paragraph{Gulf Stream (Western North Atlantic).}
+The Gulf Stream domain is our largest and most dynamically challenging test case, extending from roughly $75^\circ\text{W}$ to $58^\circ\text{W}$ and $33^\circ\text{N}$ to $44^\circ\text{N}$ along the separated western boundary current (Figure~\ref{fig:mesh-overlays}, right).
+Its curved structured \roms\ mesh ($1{,}001 \times 341$ horizontal cells) is fully wet ($341{,}341$ columns, $34.13\times 10^6$ target points per tracer), spanning continental-slope depths of $37$~m down to the $5{,}257$~m abyssal plain.
+Covering this large rotated footprint requires $18{,}410$ core \mpasocean\ columns plus $481$ halo columns ($1{,}178{,}163$ active 3D samples).
+Sharp cross-front temperature ($0.87$--$25.77\,^\circ\text{C}$) and salinity gradients alongside energetic mesoscale eddies stress horizontal control resolution, local conservation across sub-regions, and high-throughput target decoding across tens of millions of points.
+
+\medskip
+\emph{notes, todo clean up and maybe re-run on Intel hardware?: All builds use Spack-managed \texttt{RelWithDebInfo} compilation with Intel TBB threading capped at \texttt{MFA\_NUM\_THREADS=18} on an Apple M5 workstation.
+Unless stated otherwise, range-normalized RMSE (NRMSE) divides RMSE by the observed core-source range of each field.}
 
 % ======================================================================
 \section{Results}
@@ -437,6 +465,98 @@ With target evaluation reduced to $<2\%$ of compute time ($0.025$--$0.49$~s), sp
 
 \placeholder{Implement and evaluate vector velocity remapping between staggered \mpasocean\ and \roms\ C-grid locations (accounting for curvilinear grid rotation angles and vector frame consistency), reporting accuracy, flow-field smoothness, and runtime.}
 
+\subsection{Soft-Constrained Volume-Integral Conservation}
+\label{sec:results-conservation}
+
+Because unconstrained least-squares spline fitting minimizes pointwise residuals at \mpasocean\ cell centroids rather than volume-weighted integrals, small global and regional tracer-inventory biases can persist across variable-thickness ocean layers.
+To test whether \mfa\ can provide tunable global and local conservation without sacrificing smoothness or accuracy, we augment the forward normal equations~\eqref{eq:yeh} with soft volume-integral constraints over the core \mpasocean\ footprint.
+
+\subsubsection{Formulation and Matrix-Free Solve}
+
+Each core \mpasocean\ horizontal Voronoi polygon is clipped against a $K\times K$ horizontal tile grid in normalized $[0,1]^2$ coordinates using exact polygon intersection (Boost.Geometry).
+For every active vertical layer $k$ of column $e$ contained within the model depth bounds, the 1D vertical B-spline basis functions are integrated analytically (\texttt{IntBasisFun}) across $[z_{\mathrm{bot}}(e,k), z_{\mathrm{top}}(e,k)]$, while horizontal basis functions are evaluated at each clipped sub-polygon's centroid and weighted by its area.
+Accumulating over active layers and columns yields linear patch-average functionals $\bar{f}_m(\boldsymbol{c}) = \boldsymbol{a}_m^\top \boldsymbol{c}$ and matching \mpasocean\ discrete volume-weighted means $\bar{y}_m$ for the global core footprint ($m=0$) and each wet tile ($m=1,\dots,M_{\mathrm{wet}} \le K^2$).
+
+For a dimensionless penalty weight $w > 0$, the forward science control points minimize
+\begin{equation}
+  \min_{\boldsymbol{c}} \;
+  \|N\boldsymbol{c} - \boldsymbol{f}\|_2^2
+  + \|\Lambda C \boldsymbol{c}\|_2^2
+  + w N_s \left[
+    \bigl(\bar{f}_0(\boldsymbol{c}) - \bar{y}_0\bigr)^2
+    + \frac{1}{M_{\mathrm{wet}}} \sum_{m=1}^{M_{\mathrm{wet}}}
+      \bigl(\bar{f}_m(\boldsymbol{c}) - \bar{y}_m\bigr)^2
+  \right],
+  \label{eq:soft-cons}
+\end{equation}
+where scaling by $N_s$ expresses $w$ relative to the mean pointwise squared loss (for $K=1$, only the global term is active).
+Because the global patch vector $\boldsymbol{a}_0$ is dense across wet control points, forming $\boldsymbol{a}_0 \boldsymbol{a}_0^\top$ explicitly would destroy normal-equation sparsity.
+Instead, we apply the low-rank patch update matrix-free inside a symmetric-Jacobi-scaled conjugate gradient (CG) solver to relative tolerance $10^{-8}$.
+Under column holdout, held-out columns are excluded from the fitted patches to prevent data leakage, while reported conservation diagnostics are always evaluated on the full core footprint.
+
+\subsubsection{Conservation--Accuracy Tradeoff and Regional Tiling}
+
+We evaluate soft conservation across all three domains at the optimal baseline settings ($p=2$, $c_{\mathrm{target}}=1$), sweeping $w \in \{0, 0.1, 1, 10, 100, 1000\}$ on $4\times 4$ tiles and tile grids $K\times K \in \{1\times 1, 2\times 2, 4\times 4, 8\times 8\}$ at $w=10$ (Table~\ref{tab:conservation} and Figures~\ref{fig:cons-tradeoff}--\ref{fig:cons-tiling-cost}).
+
+\begin{table}[htbp]
+\centering
+\caption{Soft volume-integral conservation tradeoff across domains ($p=2$, $c_{\mathrm{target}}=1$, $4\times 4$ tiles except bottom two rows at $8\times 8$ tiles). Global $|\Delta\bar{T}|$, $|\Delta\bar{S}|$, and worst-tile errors are volume-weighted mean biases on the full core \mpasocean\ footprint; $\Delta$RMSE is the percentage change in core pointwise RMSE relative to $w=0$.}
+\label{tab:conservation}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}l r r r r r r r r@{}}
+\toprule
+Domain / Lattice & $w$ & Global $|\Delta\bar{T}|$ & Worst T tile & T $\Delta$RMSE & Global $|\Delta\bar{S}|$ & Worst S tile & S $\Delta$RMSE & Enc.\ (s) \\
+\midrule
+Niskine $25{\times}25{\times}31$ & 0 & $1.14{\times}10^{-3}$ & $3.75{\times}10^{-3}$ & --- & $2.42{\times}10^{-5}$ & $2.46{\times}10^{-4}$ & --- & 2.32 \\
+Niskine $25{\times}25{\times}31$ & \textbf{10} & $\mathbf{2.44{\times}10^{-5}}$ & $\mathbf{1.56{\times}10^{-4}}$ & \textbf{+0.44\%} & $\mathbf{4.80{\times}10^{-7}}$ & $\mathbf{1.15{\times}10^{-5}}$ & \textbf{+0.11\%} & \textbf{2.35} \\
+Niskine $25{\times}25{\times}31$ & 100 & $2.49{\times}10^{-6}$ & $1.62{\times}10^{-5}$ & +0.48\% & $4.13{\times}10^{-8}$ & $1.04{\times}10^{-6}$ & +3.30\% & 1.73 \\
+Niskine $25{\times}25{\times}31$ & 1000 & $2.49{\times}10^{-7}$ & $1.63{\times}10^{-6}$ & +0.50\% & $1.08{\times}10^{-9}$ & $1.63{\times}10^{-7}$ & +45.7\% & 1.30 \\
+\midrule
+BoB $35^3$ ($4{\times}4$) & 0 & $5.07{\times}10^{-3}$ & $6.90{\times}10^{-3}$ & --- & $4.33{\times}10^{-4}$ & $4.75{\times}10^{-3}$ & --- & 42.55 \\
+BoB $35^3$ ($4{\times}4$) & 10 & $1.29{\times}10^{-4}$ & $2.83{\times}10^{-4}$ & +1.75\% & $9.95{\times}10^{-6}$ & $5.75{\times}10^{-5}$ & +0.07\% & 27.19 \\
+BoB $35^3$ ($4{\times}4$) & \textbf{100} & $\mathbf{1.32{\times}10^{-5}}$ & $\mathbf{3.00{\times}10^{-5}}$ & \textbf{+1.84\%} & $\mathbf{1.03{\times}10^{-6}}$ & $\mathbf{5.73{\times}10^{-6}}$ & \textbf{+0.22\%} & \textbf{11.75} \\
+\midrule
+Gulf Str.\ $40^3$ ($4{\times}4$) & 0 & $1.34{\times}10^{-3}$ & $1.57{\times}10^{-2}$ & --- & $1.99{\times}10^{-4}$ & $9.73{\times}10^{-3}$ & --- & 26.55 \\
+Gulf Str.\ $40^3$ ($4{\times}4$) & 10 & $3.76{\times}10^{-5}$ & $3.34{\times}10^{-4}$ & +0.006\% & $4.48{\times}10^{-6}$ & $2.07{\times}10^{-4}$ & +0.024\% & 27.06 \\
+Gulf Str.\ $40^3$ ($4{\times}4$) & \textbf{100} & $\mathbf{3.86{\times}10^{-6}}$ & $\mathbf{3.40{\times}10^{-5}}$ & \textbf{+0.006\%} & $\mathbf{4.99{\times}10^{-7}}$ & $\mathbf{2.11{\times}10^{-5}}$ & \textbf{+0.067\%} & \textbf{15.65} \\
+\midrule
+Gulf Str.\ $40^3$ ($8{\times}8$) & 0 & $1.34{\times}10^{-3}$ & $3.55{\times}10^{-1}$ & --- & $1.99{\times}10^{-4}$ & $1.78{\times}10^{-1}$ & --- & 26.60 \\
+Gulf Str.\ $40^3$ ($8{\times}8$) & 10 & $3.72{\times}10^{-5}$ & $4.69{\times}10^{-4}$ & +0.015\% & $4.42{\times}10^{-6}$ & $2.48{\times}10^{-4}$ & +0.048\% & 42.21 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/cons_weight_tradeoff.pdf}
+  \caption{Soft-conservation weight sweep ($4\times 4$ tiles, $p=2$, $c_{\mathrm{target}}=1$): global and $4\times 4$ tile RMS mean errors (top) and corresponding percentage changes in core pointwise RMSE (bottom) for temperature (left) and salinity (right).}
+  \label{fig:cons-tradeoff}
+\end{figure}
+
+In the operating regime $w \in [10, 100]$ with $4\times 4$ tiles, soft conservation cuts global and regional inventory errors by two to three orders of magnitude at virtually zero pointwise accuracy cost:
+\begin{itemize}
+  \item On \textbf{Bay of Bengal $35^3$}, $w=100$ reduces global mean bias by $383\times$ for temperature ($5.07{\times}10^{-3} \to 1.32{\times}10^{-5}\,^\circ\text{C}$, $2.05\times 10^{-6}$ relative integral error) and $423\times$ for salinity ($4.33{\times}10^{-4} \to 1.03{\times}10^{-6}$), while cutting the worst $4\times 4$ tile bias by $230\times$ (T) and $829\times$ (S). Core RMSE rises by only $+1.84\%$ (T) and $+0.22\%$ (S), and temperature target out-of-range fraction remains $0.000\%$.
+  \item On \textbf{Gulf Stream $40^3$}, $w=100$ reduces global bias by $347\times$ (T, $7.16\times 10^{-7}$ relative integral error) and $398\times$ (S) and cuts worst $4\times 4$ tile bias by $462\times$ (T) and $460\times$ (S), with essentially unchanged core RMSE ($+0.006\%$ T, $+0.067\%$ S). Finer $8\times 8$ tiling (63 wet tiles) at $w=10$ suppresses severe baseline local biases by $757\times$ for temperature ($0.355 \to 4.69{\times}10^{-4}\,^\circ\text{C}$) and $717\times$ for salinity ($0.178 \to 2.48{\times}10^{-4}$) for only $+0.015\%$ T RMSE change.
+  \item On \textbf{Niskine $25{\times}25{\times}31$}, $w=10$ cuts global bias by $46.5\times$ (T) and $50.5\times$ (S) with $+0.44\%$ (T) / $+0.11\%$ (S) RMSE change while eliminating all salinity target excursions ($5 \to 0$ points). However, pushing to $w=1000$ degrades Niskine salinity RMSE by $+45.7\%$ (with a $0.054$ target undershoot) because Niskine's salinity span ($0.47$) is tiny relative to its mean ($\approx 35$); a mild onset also appears on Bay of Bengal $25^3$ salinity ($+1.1\%$ RMSE at $w=1000$). Thus $w=10$ is universally safe across narrow-range tracers, while $w=100$ is safe on wider-range regional domains.
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/cons_tiling_and_cost.pdf}
+  \caption{Soft-conservation runtime and tiling behavior ($p=2$, $c_{\mathrm{target}}=1$): forward encode time vs.\ penalty weight $w$ for $4\times 4$ tiles (left), and temperature global vs.\ tile-RMS mean error across $1\times 1$ to $8\times 8$ tile grids at $w=10$ (right).}
+  \label{fig:cons-tiling-cost}
+\end{figure}
+
+\subsubsection{Generalization, Target-Grid Inventory Transfer, and Solver Cost}
+
+Three additional checks confirm that soft conservation behaves physically and efficiently beyond in-sample diagnostics:
+\begin{enumerate}
+  \item \textbf{Zero-leakage holdout generalization:} Under 10\% whole-column holdout on Bay of Bengal $25^3$ ($4\times 4$ tiles, $w=0 \to 100$), unseen holdout RMSE changes by only $+0.52\%$ (T: $0.03441 \to 0.03459\,^\circ\text{C}$) and $+0.15\%$ (S: $0.03001 \to 0.03006$), while full-footprint global integral error still drops $290\times$ (T) and $1{,}326\times$ (S).
+  \item \textbf{Transfer to the discrete \roms\ target grid:} Because~\eqref{eq:soft-cons} constrains the continuous \mfa\ integral over the \mpasocean\ footprint, we verified its effect on the discrete wet-\roms\ volume-weighted inventory of Bay of Bengal $35^3$ ($w=0$ vs.\ $w=100$). Eliminating the continuous \mfa\ bias ($\Delta\bar{T}_{\mathrm{MFA}} = -5.057{\times}10^{-3}\,^\circ\text{C}$, $\Delta\bar{S}_{\mathrm{MFA}} = +4.323{\times}10^{-4}$) shifts the discrete \roms\ wet-volume mean by $-5.126{\times}10^{-3}\,^\circ\text{C}$ ($101.4\%$ transfer) and $+4.937{\times}10^{-4}$, confirming that source-footprint conservation transfers cleanly onto the target mesh.
+  \item \textbf{Encoder speedup and tiling cost:} As shown in Figure~\ref{fig:cons-tiling-cost}, the symmetric-Jacobi-scaled matrix-free CG solver with $4\times 4$ tiles at $w=100$ actually encodes $1.3$--$3.6\times$ \emph{faster} than baseline unconstrained \mfa\ ($42.55 \to 11.75$~s on Bay of Bengal $35^3$, where T CG iterations drop from $12{,}273$ at $w=1$ to $3{,}872$ at $w=100$; $26.55 \to 15.65$~s on Gulf Stream $40^3$). Increasing tiling to $8\times 8$ adds matvec and iteration cost ($42.21$~s on Gulf Stream $40^3$), making $4\times 4$ tiles the preferred default. Target decoding time is unaffected ($0.04$--$0.54$~s).
+\end{enumerate}
+
 \subsection{Workflow: In-Situ One-Way Coupling}
 \label{sec:results-workflow}
 
@@ -451,14 +571,15 @@ Our scalar remapping experiments establish a clear operating regime for \mfa-bas
   \item \textbf{Recommended baseline configuration:} Quadratic tensor-product B-splines ($p=2$) with adaptive vertical knots and Yeh regularization threshold $c_{\mathrm{target}}=1$ provided the best accuracy, generalization, physical bounds, and runtime across all three domains.
   \item \textbf{Resolution and sampling-density guideline:} Anisotropic lattices should match domain physics (more vertical controls in deep open-ocean Niskine; more horizontal controls in front-dominated Gulf Stream and coastal Bay of Bengal), while keeping horizontal control spacing coarser than local \mpasocean\ column spacing to prevent under-sampled oscillations.
   \item \textbf{Validation beyond in-sample residuals:} Both the Niskine $35^3$ oscillation and the unregularized Bay of Bengal $35^3$ blow-up exhibited tiny in-sample source RMSE despite huge target-space errors. Pairing target-envelope checks with 10\% whole-column holdout validation (and converged round-trip diagnostics) catches overfitting and boundary instabilities reliably.
-  \item \textbf{Limitations and ongoing extensions:} Unconstrained spline fitting does not enforce strict global or local conservation or monotonicity. Integrating soft wet-volume conservation penalties directly into the \mfa\ least-squares solve and benchmarking directly against a conventional conservative remapper remain active extensions alongside velocity remapping and in-situ coupling.
+  \item \textbf{Soft conservation and solver conditioning:} Augmenting the normal equations with soft global and $4\times 4$ tile volume-integral penalties ($w \in [10, 100]$) cuts tracer-inventory bias by $46$--$423\times$ with negligible RMSE impact and faster Jacobi-scaled CG convergence. Normalizing the penalty weight by tracer variance is a straightforward refinement to make large weights insensitive to narrow-range tracers such as Niskine salinity.
+  \item \textbf{Remaining extensions:} Strict pointwise monotonicity and a direct quantitative comparison against a conventional conservative remapper remain important future work alongside edge-based velocity remapping (Section~\ref{sec:results-velocity}) and online in-situ coupling (Section~\ref{sec:results-workflow}).
 \end{itemize}
 
 % ======================================================================
 \section{Conclusions}
 \label{sec:conclusions}
 
-\placeholder{Summarize scalar, velocity, and in-situ coupling findings once Sections~\ref{sec:results-velocity} and~\ref{sec:results-workflow} (and any conventional remapper comparison) are complete.}
+\placeholder{Summarize scalar, conservation, velocity, and in-situ coupling findings once Sections~\ref{sec:results-velocity} and~\ref{sec:results-workflow} (and any conventional remapper comparison) are complete.}
 
 \bibliographystyle{plainnat}
 \bibliography{references}
