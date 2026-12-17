@@ -15,6 +15,7 @@
 \newcommand{\mpasocean}{MPAS-Ocean}
 \newcommand{\roms}{ROMS}
 \newcommand{\placeholder}[1]{\par\medskip\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textcolor{blue}{\textbf{Planned section:} #1}}}\medskip}
+\newcommand{\todo}[1]{\par\medskip\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textcolor{orange!70!black}{\textbf{TODO:} #1}}}\medskip}
 
 \title{Spline-Based Functional Remapping for Global-to-Regional Ocean Coupling}
 \author{David Lenz, Vijay Mahadevan, Orcun Yildiz, and Tom Peterka}
@@ -190,9 +191,37 @@ Unless stated otherwise, range-normalized RMSE (NRMSE) divides RMSE by the obser
 \subsection{Cell-Based Scalar Remapping}
 \label{sec:results-scalar}
 
-\subsubsection{Control-Lattice Convergence and Anisotropy}
+We organize our scalar remapping evaluation from physical fidelity to algorithmic sensitivity and runtime: first presenting headline remapping quality and control-lattice convergence across all three ocean regimes (Section~\ref{sec:results-quality}), then validating generalization without target ground truth (Section~\ref{sec:results-validation}), quantifying sensitivity to spline degree, regularization, and knot design (Section~\ref{sec:results-params}), and finally characterizing computational efficiency (Section~\ref{sec:results-perf}).
+Across these studies, each domain intentionally probes a distinct challenge: Niskine isolates vertical stratification and sampling-density limits, the Bay of Bengal stresses coastal masking and steep shelf bathymetry, and the Gulf Stream tests sharp mesoscale fronts and high-volume target decoding.
 
-We first examine how accuracy and cost respond to isotropic and directional control-lattice refinement at fixed quadratic degree ($p=2$) and Yeh regularization threshold $c_{\mathrm{target}}=1$.
+\subsubsection{Remapping Quality and Convergence Across Regimes}
+\label{sec:results-quality}
+
+Using our recommended baseline configuration---quadratic splines ($p=2$) with adaptive vertical knots and Yeh regularization threshold $c_{\mathrm{target}}=1$ (justified systematically in Section~\ref{sec:results-params})---we first examine qualitative field fidelity and control-lattice convergence across all three domains.
+
+A primary motivation for functional spline remapping is transferring coarse global fields onto fine regional grids without imprinting source-cell polygons.
+Figure~\ref{fig:smoothness} zooms into a coastal thermal gradient in the northern Bay of Bengal, comparing the coarse \mpasocean\ Voronoi cells directly against the $35^3$ quadratic \mfa\ decoded onto the finer \roms\ grid; the remapped field preserves the spatial thermal structure and coastline mask cleanly while removing all polygonal cell-edge discontinuities.
+At much larger scale in the Gulf Stream ($34.13\times 10^6$ target points per tracer), Figure~\ref{fig:gs-fields} shows the smooth $40^3$ \roms\ surface temperature and salinity fields faithfully resolving the sharp western boundary current front and surrounding mesoscale eddies.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.94\linewidth]{figures/p1_bob_mpas_vs_roms_smoothness.pdf}
+  \caption{Zoomed Bay of Bengal surface temperature comparing the coarse \mpasocean\ Voronoi source cells (left) with the fine \roms\ field decoded from a $35^3$ quadratic \mfa\ ($c_{\mathrm{target}}=1$, right), demonstrating smooth transfer without source-cell imprinting.}
+  \label{fig:smoothness}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/p1_gulfstream_surface_fields.pdf}
+  \caption{Gulf Stream surface temperature (left) and salinity (right) decoded onto $341{,}341$ wet \roms\ surface cells from a $40^3$ quadratic \mfa\ ($c_{\mathrm{target}}=1$).}
+  \label{fig:gs-fields}
+\end{figure}
+
+\todo{Quantitative evidence of eliminating Voronoi mesh imprinting: add a 1D surface transect across $\sim$15 \mpasocean\ cells (comparing piecewise-constant \mpasocean\ stair-stepping against the smooth \mfa\ curve) and/or a horizontal gradient-magnitude or wavenumber power-spectrum check to verify grid-scale imprinting is removed without over-smoothing mesoscale structure.}
+
+\todo{Vertical structure and stratification fidelity (consider keeping here or promoting to a dedicated subsubsection right after 4.1.1): add vertical cross-section transects (e.g., across the Gulf Stream front and/or Bay of Bengal shelf-to-basin) comparing discrete \mpasocean\ layers against decoded \roms\ profiles, an error-vs-depth profile (thermocline vs.\ abyss), and a potential-density static stability ($\partial\rho/\partial z$) check on decoded \roms\ columns.}
+
+Quantitatively, accuracy improves monotonically with control-lattice refinement, and directional anisotropy should match each domain's dominant gradients:
 
 In the \textbf{Bay of Bengal} (Table~\ref{tab:bob-conv} and Figure~\ref{fig:bob-conv}), core source RMSE decreases monotonically across $7^3$ to $45^3$ from $0.5603\,^\circ\text{C}$ to $0.0135\,^\circ\text{C}$ for temperature and from $0.1415$ to $0.00994$ for salinity.
 Successive target-field differences on all $6.89\times 10^6$ wet \roms\ points drop to $0.060\%$ (temperature) and $0.289\%$ (salinity) of the reference range between $35^3$ and $45^3$, while encode time jumps $3.5\times$ ($43.1$~s to $151.0$~s).
@@ -234,12 +263,11 @@ $45{\times}45{\times}25$ & 50,625 & 0.02083 & 0.01770 & 0.058\% & 0.288\% & 58.4
 \end{figure}
 
 In \textbf{Niskine}, horizontal variation is smooth and vertical refinement is more effective than horizontal refinement: $25{\times}25{\times}31$ improves source RMSE over $25^3$ by $15.3\%$ (temperature: $0.0138\,^\circ\text{C}$) and $25.0\%$ (salinity: $0.00183$) in $2.3$~s while maintaining a physical decoded range ($2.67$--$10.81\,^\circ\text{C}$).
-Notably, pushing the isotropic lattice to $35^3$ at $c_{\mathrm{target}}=1$ lowered in-sample RMSE to $0.0075\,^\circ\text{C}$ while causing severe target-space oscillations ($-44.1$ to $+70.5\,^\circ\text{C}$); we diagnose and resolve this mechanism in Section~\ref{sec:results-reg}.
+Pushing the isotropic lattice to $35^3$ at $c_{\mathrm{target}}=1$ exceeds the local horizontal sampling density and triggers target-space oscillations despite lowering in-sample RMSE, a mechanism we diagnose and resolve in Section~\ref{sec:results-params}.
 
-In the \textbf{Gulf Stream} ($34.13\times 10^6$ target points per tracer), sharp horizontal fronts dominate the error budget (Table~\ref{tab:gs-conv}).
+In the \textbf{Gulf Stream}, sharp horizontal fronts dominate the error budget (Table~\ref{tab:gs-conv}).
 Refining from $20{\times}20{\times}40$ to $60{\times}40{\times}40$ lowers core RMSE by $62.5\%$ for temperature ($0.487 \to 0.183\,^\circ\text{C}$) and $55.6\%$ for salinity ($0.102 \to 0.0454$), with $40^3$ being the first tested lattice below $1\%$ NRMSE for both tracers.
 At $60{\times}40{\times}40$, $99.76\%$ of temperature and $99.96\%$ of salinity squared source error occur within the upper 40 vertical indices, and target-field maxima exceed the core source maximum on only $0.003\%$ (T) and $0.051\%$ (S) of target points.
-Figure~\ref{fig:gs-fields} shows the smooth $40^3$ \roms\ surface temperature and salinity fields capturing the Gulf Stream front and mesoscale eddies.
 
 \begin{table}[t]
 \centering
@@ -258,38 +286,14 @@ $60{\times}40{\times}40$ & 96,000 & 0.1825 & 0.733\% & 0.0454 & 0.677\% & 0.456\
 \end{tabular}
 \end{table}
 
-\begin{figure}[t]
-  \centering
-  \includegraphics[width=0.92\linewidth]{figures/p1_gulfstream_surface_fields.pdf}
-  \caption{Gulf Stream surface temperature (left) and salinity (right) decoded onto $341{,}341$ wet \roms\ surface cells from a $40^3$ quadratic \mfa\ ($c_{\mathrm{target}}=1$).}
-  \label{fig:gs-fields}
-\end{figure}
+\subsubsection{Validation Without Target Ground Truth}
+\label{sec:results-validation}
 
-\subsubsection{Reverse-Fidelity Validation and Direct Column-Holdout Testing}
+Because in-sample source error alone can mask target-space overfitting or boundary instabilities, we validate forward accuracy using both multi-seed \textbf{10\% whole-column holdout} and a coverage-aware \mpasocean--\roms--\mpasocean\ \textbf{round-trip remap loop}.
 
-To verify when the \mpasocean--\roms--\mpasocean\ round trip isolates forward error, we held the Niskine forward model fixed at $25{\times}25{\times}31$ and refined only the reverse \mfa\ over 50,750 eligible active points (Figure~\ref{fig:niskine-rev}).
-Remaining reverse error is primarily vertical: the anisotropic reverse lattice $25{\times}25{\times}55$ (12.1~s encode) achieves round-trip RMSE of $0.01406\,^\circ\text{C}$ ($0.175\%$ of range) for temperature and $0.001855$ ($0.410\%$) for salinity, reducing the reverse-proxy component to $4.43\%$ (T) and $4.61\%$ (S) of the forward component (Figure~\ref{fig:niskine-decomp}).
-Further vertical refinement to $25{\times}25{\times}65$ changes round-trip RMSE by $\le 0.25\%$.
-
-\begin{figure}[t]
-  \centering
-  \includegraphics[width=0.32\linewidth]{figures/niskine_reverse_normalized_rmse.pdf}
-  \includegraphics[width=0.32\linewidth]{figures/niskine_reverse_p99_error.pdf}
-  \includegraphics[width=0.32\linewidth]{figures/niskine_reverse_max_error.pdf}
-  \caption{Niskine isotropic reverse-lattice convergence with the forward model fixed at $25{\times}25{\times}31$: range-normalized round-trip RMSE, 99th-percentile error, and maximum error on 50,750 eligible points.}
-  \label{fig:niskine-rev}
-\end{figure}
-
-\begin{figure}[t]
-  \centering
-  \includegraphics[width=0.92\linewidth]{figures/niskine_reverse_error_decomposition.pdf}
-  \caption{Niskine round-trip error decomposition separating the fixed forward reconstruction component from the reverse-proxy component across isotropic and vertically refined reverse lattices (dotted line: selected $25{\times}25{\times}55$).}
-  \label{fig:niskine-decomp}
-\end{figure}
-
-Because in-sample source error and round-trip error both evaluate at training locations, we independently validated forward generalization using multi-seed \textbf{10\% whole-column holdout} across all three domains (Table~\ref{tab:holdout} and Figure~\ref{fig:holdout}).
-On the Bay of Bengal and Gulf Stream, out-of-sample holdout NRMSE stays within $5$--$18\%$ of in-sample error and closely tracks round-trip NRMSE ($0.083\%$ T / $0.283\%$ S on BoB $35^3$; $0.806\%$ T / $0.832\%$ S on Gulf Stream $60{\times}40{\times}40$ over $\approx 117{,}500$ unseen 3D samples).
-On Niskine, holding out 10\% of only 987 core columns places $25{\times}25$ horizontal controls close to the remaining $\approx 30{\times}30$ column spacing, widening the train--holdout gap ($0.164\% \to 0.355\%$ T), yet both $17{\times}17{\times}25$ and $25{\times}25{\times}31$ remain near $0.32$--$0.36\%$ T and $0.73$--$0.82\%$ S out of sample.
+Across all three domains (Table~\ref{tab:holdout} and Figure~\ref{fig:holdout}), out-of-sample 10\% column-holdout NRMSE stays close to in-sample error.
+On the Bay of Bengal and Gulf Stream, holdout NRMSE remains within $5$--$18\%$ of training error ($0.083\%$ T / $0.283\%$ S on BoB $35^3$; $0.806\%$ T / $0.832\%$ S on Gulf Stream $60{\times}40{\times}40$ over $\approx 117{,}500$ unseen 3D samples).
+On Niskine, withholding 10\% of only 987 core columns places $25{\times}25$ horizontal controls close to the remaining $\approx 30{\times}30$ column spacing, widening the train--holdout gap ($0.164\% \to 0.355\%$ T), yet both $17{\times}17{\times}25$ and $25{\times}25{\times}31$ remain near $0.32$--$0.36\%$ T and $0.73$--$0.82\%$ S out of sample.
 
 \begin{table}[t]
 \centering
@@ -321,8 +325,33 @@ Gulf Stream & $60{\times}40{\times}40$ & 0.732 & 0.806 & --- & 0.677 & 0.832 & -
   \label{fig:holdout}
 \end{figure}
 
-\subsubsection{Effect of Spline Degree (\texorpdfstring{$p = 1$--$4$}{p = 1--4})}
+To verify when the \mpasocean--\roms--\mpasocean\ round trip accurately isolates forward error rather than reverse-fit artifacts, we held the Niskine forward model fixed at $25{\times}25{\times}31$ and refined only the reverse \mfa\ over 50,750 eligible active points (Figure~\ref{fig:niskine-rev}).
+Remaining reverse error is primarily vertical: the anisotropic reverse lattice $25{\times}25{\times}55$ (12.1~s encode) achieves round-trip RMSE of $0.01406\,^\circ\text{C}$ ($0.175\%$ of range) for temperature and $0.001855$ ($0.410\%$) for salinity, reducing the reverse-proxy component to $4.43\%$ (T) and $4.61\%$ (S) of the forward component (Figure~\ref{fig:niskine-decomp}).
+Further vertical refinement to $25{\times}25{\times}65$ changes round-trip RMSE by $\le 0.25\%$.
+Together, converged round-trip diagnostics, 10\% column holdout, and target-envelope bounds confirm that the decoded \roms\ fields faithfully generalize away from training locations.
 
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.32\linewidth]{figures/niskine_reverse_normalized_rmse.pdf}
+  \includegraphics[width=0.32\linewidth]{figures/niskine_reverse_p99_error.pdf}
+  \includegraphics[width=0.32\linewidth]{figures/niskine_reverse_max_error.pdf}
+  \caption{Niskine isotropic reverse-lattice convergence with the forward model fixed at $25{\times}25{\times}31$: range-normalized round-trip RMSE, 99th-percentile error, and maximum error on 50,750 eligible points.}
+  \label{fig:niskine-rev}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/niskine_reverse_error_decomposition.pdf}
+  \caption{Niskine round-trip error decomposition separating the fixed forward reconstruction component from the reverse-proxy component across isotropic and vertically refined reverse lattices (dotted line: selected $25{\times}25{\times}55$).}
+  \label{fig:niskine-decomp}
+\end{figure}
+
+\subsubsection{Sensitivity to Spline Parameters}
+\label{sec:results-params}
+
+We next justify our baseline model choices by sweeping spline degree ($p=1$--$4$) and Yeh's adaptive regularization threshold ($c_{\mathrm{target}}$).
+
+\paragraph{Spline degree ($p = 1$--$4$).}
 Table~\ref{tab:degree} and Figure~\ref{fig:degree} evaluate spline degrees $p \in \{1, 2, 3, 4\}$ on the Bay of Bengal ($25^3$ and $35^3$) and Gulf Stream ($40^3$) using 10\% column holdout.
 Because \mfa's $C^2$ Yeh regularizer vanishes for piecewise-linear splines, $p=1$ is evaluated unregularized alongside an unregularized $p=2$ control.
 
@@ -368,10 +397,9 @@ First, unregularized $p=1$ is fast ($0.17$--$1.01$~s) but exhibits higher holdou
 Second, \textbf{quadratic splines ($p=2$, $c_{\mathrm{target}}=1$) are the best overall choice}: they reduce holdout error substantially relative to $p=1$ while eliminating temperature out-of-range values on the Bay of Bengal.
 Third, although higher degrees ($p=3, 4$) lower in-sample residuals, their normal-equation bandwidth scales as $(2p+1)^3$, increasing encode time by $3.5$--$7.9\times$ while actually \emph{worsening} out-of-sample holdout RMSE on BoB $35^3$ (T: $0.0209 \to 0.0213\,^\circ\text{C}$) and Gulf Stream $40^3$ (T: $0.216 \to 0.224\,^\circ\text{C}$; S: $0.0529 \to 0.0550$) due to mild overfitting and larger salinity undershoots ($0.075 \to 0.357$ on BoB $25^3$ at $p=4$).
 
-\subsubsection{Necessity and Sensitivity of Regularization}
+\paragraph{Regularization necessity and sensitivity.}
 \label{sec:results-reg}
-
-Using the optimal quadratic degree ($p=2$), we sweep Yeh's threshold $c_{\mathrm{target}}$ from $0$ (regularization off) to $10$ on the Bay of Bengal and diagnose the Niskine $35^3$ instability (Table~\ref{tab:reg} and Figure~\ref{fig:reg}).
+At $p=2$, we sweep Yeh's threshold $c_{\mathrm{target}}$ from $0$ (regularization off) to $10$ on the Bay of Bengal and diagnose the Niskine $35^3$ instability (Table~\ref{tab:reg} and Figure~\ref{fig:reg}).
 
 \begin{table}[htbp]
 \centering
@@ -420,20 +448,60 @@ Because Niskine has only 1,115 horizontal \mpasocean\ columns ($\approx 33.4 \ti
 Raising $c_{\mathrm{target}}$ from $1$ to $2$ immediately suppresses the $-44$ to $+71\,^\circ\text{C}$ oscillation down to $2.67$--$11.40\,^\circ\text{C}$, preserves the $0.0077\,^\circ\text{C}$ core RMSE, and improves matrix conditioning enough to reduce encode time by $7.1\times$ ($147.4 \to 20.8$~s).
 In practice, keeping horizontal control spacing coarser than the local \mpasocean\ cell spacing allows $c_{\mathrm{target}}=1$ to work robustly across all three domains.
 
-\subsubsection{Visual Smoothness and Elimination of Voronoi Mesh Imprinting}
+\paragraph{Adaptive vs.\ uniform vertical knots.}
+Because ocean vertical meshes cluster thin layers near the surface and coarsen rapidly at depth, uniform vertical knots waste most spline degrees of freedom in the weakly stratified abyss while starving the upper thermocline and halocline.
+Table~\ref{tab:vknots} compares our level-density-adaptive vertical knots against uniform clamped vertical knots at identical control-point budgets ($p=2$, $c_{\mathrm{target}}=1$) across all three domains.
+Adaptive knots reduce full-fit core RMSE by $1.7$--$15.8\times$ for temperature and $2.4$--$7.5\times$ for salinity, with matching $1.5$--$15.4\times$ gains under 10\% column holdout.
+On the Bay of Bengal, adaptive $25^3$ ($0.0334\,^\circ\text{C}$, 15,625 controls, $8.5$~s) outperforms uniform $35^3$ ($0.1580\,^\circ\text{C}$, 42,875 controls, $28.6$~s) by $4.7\times$ while also eliminating uniform-knot target excursions ($0.79\,^\circ\text{C}$ T undershoot and $0.50$~PSU S overshoot on uniform $35^3$); similarly, on Niskine, adaptive $25{\times}25{\times}17$ ($0.0282\,^\circ\text{C}$, $0.83$~s) beats uniform $25{\times}25{\times}31$ ($0.0354\,^\circ\text{C}$, $4.11$~s) with nearly half the vertical controls and $5\times$ faster encoding.
 
-A primary motivation for functional spline remapping is transferring coarse global fields onto fine regional grids without imprinting source-cell polygons.
-Figure~\ref{fig:smoothness} zooms into a coastal thermal gradient in the northern Bay of Bengal, comparing the coarse \mpasocean\ Voronoi cells directly against the $35^3$ quadratic \mfa\ decoded onto the finer \roms\ grid.
-The remapped field preserves the spatial thermal structure and coastline mask cleanly while removing all polygonal cell-edge discontinuities.
+\begin{table}[htbp]
+\centering
+\caption{Adaptive vs.\ uniform vertical knots at fixed control-point count ($p=2$, $c_{\mathrm{target}}=1$). ``Gain'' is the ratio of uniform to adaptive core RMSE (higher favors adaptive). ``Max T exc.'' reports maximum decoded \roms\ temperature excursion outside the core source envelope.}
+\label{tab:vknots}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}l l r r r r r r r@{}}
+\toprule
+Domain / Lattice & Knots & \multicolumn{2}{c}{Temp RMSE ($^\circ$C)} & T gain & \multicolumn{2}{c}{Sal RMSE (PSU)} & S gain & Max T exc.\ ($^\circ$C) \\
+\cmidrule(lr){3-4}\cmidrule(lr){6-7}
+ & & Core & Holdout & & Core & Holdout & & \\
+\midrule
+Niskine $25{\times}25{\times}17$ & Uniform & 0.07715 & --- & & 0.01040 & --- & & 0.000 \\
+Niskine $25{\times}25{\times}17$ & \textbf{Adaptive} & \textbf{0.02821} & --- & \textbf{2.73$\times$} & \textbf{0.00492} & --- & \textbf{2.11$\times$} & 0.018 \\
+Niskine $25{\times}25{\times}31$ & Uniform & 0.03537 & 0.04516 & & 0.00540 & 0.00623 & & 0.020 \\
+Niskine $25{\times}25{\times}31$ & \textbf{Adaptive} & \textbf{0.01380} & \textbf{0.02953} & \textbf{2.56$\times$} & \textbf{0.00183} & \textbf{0.00336} & \textbf{2.95$\times$} & \textbf{0.012} \\
+\midrule
+BoB $25^3$ & Uniform & 0.52921 & 0.53125 & & 0.16627 & 0.16756 & & 0.787 \\
+BoB $25^3$ & \textbf{Adaptive} & \textbf{0.03343} & \textbf{0.03441} & \textbf{15.8$\times$} & \textbf{0.02901} & \textbf{0.03001} & \textbf{5.73$\times$} & \textbf{0.000} \\
+BoB $35^3$ & Uniform & 0.15796 & 0.15822 & & 0.12215 & 0.12228 & & 0.792 \\
+BoB $35^3$ & \textbf{Adaptive} & \textbf{0.01923} & \textbf{0.02094} & \textbf{8.21$\times$} & \textbf{0.01627} & \textbf{0.01777} & \textbf{7.51$\times$} & \textbf{0.000} \\
+\midrule
+Gulf Str.\ $40^3$ & Uniform & 0.35749 & 0.35150 & & 0.12707 & 0.12556 & & 1.060 \\
+Gulf Str.\ $40^3$ & \textbf{Adaptive} & \textbf{0.21180} & \textbf{0.21634} & \textbf{1.69$\times$} & \textbf{0.05264} & \textbf{0.05292} & \textbf{2.41$\times$} & \textbf{0.721} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figures~\ref{fig:vknots-depth} and~\ref{fig:vknots-profile} illustrate the physical mechanism behind this improvement.
+Across the upper $750$~m of the Bay of Bengal, uniform knots exhibit pronounced sawtooth RMSE peaks ($10$--$100\times$ larger than adaptive knots) between their widely spaced knot locations, whereas adaptive knots concentrate 18 of 32 interior knots in the upper $500$~m (15 in the top $320$~m, versus only 2 for uniform knots).
+At a representative northern Bay of Bengal column (Figure~\ref{fig:vknots-profile}), adaptive knots cleanly resolve both the shallow barrier-layer temperature inversion ($0$--$30$~m) and the sharp freshwater halocline ($0$--$120$~m), whereas uniform knots smear the surface inversion and introduce spurious Gibbs-like salinity oscillations ($\approx +0.25$~PSU near $105$~m) that would distort upper-ocean stratification.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=0.94\linewidth]{figures/p1_bob_mpas_vs_roms_smoothness.pdf}
-  \caption{Zoomed Bay of Bengal surface temperature comparing the coarse \mpasocean\ Voronoi source cells (left) with the fine \roms\ field decoded from a $35^3$ quadratic \mfa\ ($c_{\mathrm{target}}=1$, right), demonstrating smooth transfer without source-cell imprinting.}
-  \label{fig:smoothness}
+  \includegraphics[width=\linewidth]{figures/p1_vertical_knots_error_vs_depth.pdf}
+  \caption{Depth-resolved core RMSE comparing level-adaptive and uniform vertical knots ($p=2$, $c_{\mathrm{target}}=1$) on Bay of Bengal $35^3$ temperature (left), Bay of Bengal $35^3$ salinity (center), and Gulf Stream $40^3$ temperature (right). Horizontal tick marks along the left and right edges show interior knot depths for adaptive and uniform placement, respectively.}
+  \label{fig:vknots-depth}
 \end{figure}
 
-\subsubsection{Runtime and Fast-Decoder Efficiency}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/p1_vertical_knots_profile_illustration.pdf}
+  \caption{Upper-ocean vertical fidelity ($0$--$320$~m) at a northern Bay of Bengal column ($19.5^\circ\text{N}$, $89.5^\circ\text{E}$; $35^3$, $p=2$, $c_{\mathrm{target}}=1$): discrete \mpasocean\ layer centers compared against decoded \roms\ profiles from adaptive (15 interior knots in top $320$~m, left ticks) vs.\ uniform vertical knots (2 interior knots, right ticks).}
+  \label{fig:vknots-profile}
+\end{figure}
+
+\subsubsection{Computational Performance}
+\label{sec:results-perf}
 
 Table~\ref{tab:runtime} reports median wall-clock timings (and min--max ranges over three replicates following a warm-up run, including full H5M output) using \mfa's accelerated unstructured point-set value decoder at 18 TBB threads.
 Compared to \mfa's previous generic decoder (which required $187$--$194$~s to decode $34.13\times 10^6$ Gulf Stream target points per tracer), the accelerated decoder completes the same evaluation in $0.46$--$0.49$~s---a $325$--$506\times$ decoding speedup delivering $138$--$175\times 10^6$ decoded values per second across all three domains.
@@ -459,6 +527,21 @@ Gulf Stream & $60{\times}40{\times}40$ & 34.13M & 2.67 & 44.07 & 0.460 & 0.253 &
 \end{table}
 
 With target evaluation reduced to $<2\%$ of compute time ($0.025$--$0.49$~s), spline fitting is the sole dominant cost, and evaluating a fitted global-state model onto very fine or multiple regional target grids is effectively free.
+
+\paragraph{Thread strong scaling.}
+Figure~\ref{fig:thread-scaling} evaluates TBB strong scaling across $1$--$18$ threads for Niskine ($25{\times}25{\times}31$), Bay of Bengal ($35^3$), and Gulf Stream ($40^3$).
+Fast target decoding scales smoothly across all three domains, reaching $4.70\times$ (Gulf Stream: $2.09 \to 0.44$~s, $154\text{M vals/s}$), $5.16\times$ (Bay of Bengal: $0.43 \to 0.083$~s, $166\text{M vals/s}$), and $5.91\times$ (Niskine: $0.124 \to 0.021$~s, $208\text{M vals/s}$) at 18 threads, with sub-linear roll-off above 8--12 threads reflecting memory-bandwidth saturation on the workstation's unified memory bus.
+In contrast, forward encode speedup remains nearly flat at $1.02$--$1.06\times$ across $1$--$18$ threads: although normal-equation assembly (\texttt{MatProdThreaded}) is TBB-parallelized, Eigen's sparse conjugate gradient solve dominates encoding ($>95\%$) and runs single-threaded under TBB.
+This profiling result directly identifies parallelizing the CG sparse matrix--vector product (alongside symmetric Jacobi diagonal scaling) inside \mfa\ as the highest-leverage path to accelerate encoding.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.94\linewidth]{figures/p1_thread_scaling.pdf}
+  \caption{TBB strong-scaling speedup ($T_1/T_N$) across $1$--$18$ threads for forward spline encoding (left) and fast point-set target decoding (right) on Niskine ($25{\times}25{\times}31$), Bay of Bengal ($35^3$), and Gulf Stream ($40^3$).}
+  \label{fig:thread-scaling}
+\end{figure}
+
+\todo{Isolate the CG encoder speedup observed in Section~\ref{sec:results-conservation}: benchmark unconstrained ($w=0$) symmetric-Jacobi-scaled CG against \mfa's current default CG solver to separate symmetric diagonal scaling from the conservation penalty, and evaluate adopting symmetric Jacobi scaling directly inside \mfa's default fitting path if universally faster.}
 
 \subsection{Edge-Based Velocity Remapping}
 \label{sec:results-velocity}
@@ -556,6 +639,8 @@ Three additional checks confirm that soft conservation behaves physically and ef
   \item \textbf{Transfer to the discrete \roms\ target grid:} Because~\eqref{eq:soft-cons} constrains the continuous \mfa\ integral over the \mpasocean\ footprint, we verified its effect on the discrete wet-\roms\ volume-weighted inventory of Bay of Bengal $35^3$ ($w=0$ vs.\ $w=100$). Eliminating the continuous \mfa\ bias ($\Delta\bar{T}_{\mathrm{MFA}} = -5.057{\times}10^{-3}\,^\circ\text{C}$, $\Delta\bar{S}_{\mathrm{MFA}} = +4.323{\times}10^{-4}$) shifts the discrete \roms\ wet-volume mean by $-5.126{\times}10^{-3}\,^\circ\text{C}$ ($101.4\%$ transfer) and $+4.937{\times}10^{-4}$, confirming that source-footprint conservation transfers cleanly onto the target mesh.
   \item \textbf{Encoder speedup and tiling cost:} As shown in Figure~\ref{fig:cons-tiling-cost}, the symmetric-Jacobi-scaled matrix-free CG solver with $4\times 4$ tiles at $w=100$ actually encodes $1.3$--$3.6\times$ \emph{faster} than baseline unconstrained \mfa\ ($42.55 \to 11.75$~s on Bay of Bengal $35^3$, where T CG iterations drop from $12{,}273$ at $w=1$ to $3{,}872$ at $w=100$; $26.55 \to 15.65$~s on Gulf Stream $40^3$). Increasing tiling to $8\times 8$ adds matvec and iteration cost ($42.21$~s on Gulf Stream $40^3$), making $4\times 4$ tiles the preferred default. Target decoding time is unaffected ($0.04$--$0.54$~s).
 \end{enumerate}
+
+\todo{Deconvolve the CG speedup above (see also Section~\ref{sec:results-perf}): separate symmetric-Jacobi scaling at $w=0$ from the conservation penalty itself, and if symmetric Jacobi scaling is universally faster, consider adopting it directly in \mfa's default fitting path and updating the baseline encode timings accordingly.}
 
 \subsection{Workflow: In-Situ One-Way Coupling}
 \label{sec:results-workflow}
