@@ -14,6 +14,7 @@
 #include <diy/master.hpp>
 #include <mfa/mfa.hpp>
 
+#include "remap_cell_integrals.hpp"
 #include "remap_conservation.hpp"
 #include "remap_coverage.hpp"
 #include "remap_meshes.hpp"
@@ -29,6 +30,7 @@ class RemapDomain
         bool deterministicTargetPlane = false;
         bool combineScienceVariables = false;
         int conservationTiles = 0;
+        bool cellAverageMetrics = false;
         T holdoutFraction = 0;
         unsigned int holdoutSeed = 42;
     };
@@ -125,6 +127,8 @@ class RemapDomain
         sourceHeights_.resize(numSourceCells_);
         if (configuration_.conservationTiles > 0)
             conservationLayers_.resize(numSourceCells_);
+        if (configuration_.cellAverageMetrics)
+            extrudedLayers_.resize(numSourceCells_);
         std::vector<T> heightSums(maxLevel_, 0.0);
         std::vector<int> heightCounts(maxLevel_, 0);
         std::vector<V> centroid(GeometryDimension);
@@ -163,6 +167,8 @@ class RemapDomain
                     const T nativeTop = ssh[elementID] - cumulativeThickness;
                     conservationLayers_[cellID] = {nativeTop - layerThickness, nativeTop, layerThickness};
                 }
+                if (!extrudedLayers_.empty())
+                    extrudedLayers_[cellID] = {bottom, top, top - bottom};
                 T axialCentroid = 0.5 * (top + bottom);
                 for (int k = 0; k < GeometryDimension; k++)
                     sourceInput_->domain(cellID, k) =
@@ -383,8 +389,97 @@ class RemapDomain
         return geometry;
     }
 
+    remap_cell_integrals::CellIntegralGeometry<T> cellIntegralGeometry() const
+    {
+        remap_cell_integrals::CellIntegralGeometry<T> geometry;
+        geometry.minHeight = minHeight_;
+        geometry.maxHeight = maxHeight_;
+        geometry.layers = extrudedLayers_;
+        geometry.columns.resize(selectedSourceElements_.size());
+
+        using Geometry = CoverageAnalyzer<T>;
+        const auto& mins = totalBoundingSpace_.refMins;
+        const VectorX<T> extents = totalBoundingSpace_.refMaxs - mins;
+        const auto& basis = totalBoundingSpace_.spaceTransform.mat;
+        const T areaScale = extents(0) * extents(1) *
+            std::sqrt((basis.transpose() * basis).determinant());
+
+        size_t column = 0;
+        for (const auto element : selectedSourceElements_)
+        {
+            const size_t colIdx = column++;
+            if (!sourceElementIsCore_[colIdx])
+                continue;
+            auto footprint = Geometry::projectedElement(&meshes_.source(), element, T(1),
+                                                        totalBoundingSpace_);
+            std::vector<std::array<T, 2>> verts;
+            verts.reserve(footprint.points.size());
+            for (const auto& xy : footprint.points)
+            {
+                const T u1 = std::clamp((xy.x - mins(0)) / extents(0), T(0), T(1));
+                const T u2 = std::clamp((xy.y - mins(1)) / extents(1), T(0), T(1));
+                if (!verts.empty() &&
+                    std::abs(verts.back()[0] - u1) <= T(1e-14) &&
+                    std::abs(verts.back()[1] - u2) <= T(1e-14))
+                    continue;
+                verts.push_back({u1, u2});
+            }
+            if (verts.size() > 1 &&
+                std::abs(verts.front()[0] - verts.back()[0]) <= T(1e-14) &&
+                std::abs(verts.front()[1] - verts.back()[1]) <= T(1e-14))
+                verts.pop_back();
+            if (verts.size() < 3)
+                continue;
+
+            // Compute signed shoelace area and area-weighted centroid; ensure CCW orientation
+            T signedArea2 = 0;
+            T cx6 = 0;
+            T cy6 = 0;
+            const size_t nv = verts.size();
+            for (size_t i = 0; i < nv; ++i)
+            {
+                const auto& a = verts[i];
+                const auto& b = verts[(i + 1) % nv];
+                const T cross = a[0] * b[1] - b[0] * a[1];
+                signedArea2 += cross;
+                cx6 += (a[0] + b[0]) * cross;
+                cy6 += (a[1] + b[1]) * cross;
+            }
+            if (std::abs(signedArea2) <= T(1e-16))
+                continue;
+            if (signedArea2 < 0)
+            {
+                std::reverse(verts.begin(), verts.end());
+                signedArea2 = -signedArea2;
+                cx6 = -cx6;
+                cy6 = -cy6;
+            }
+
+            auto& poly = geometry.columns[colIdx];
+            poly.vertices = std::move(verts);
+            poly.paramArea = T(0.5) * signedArea2;
+            poly.physArea = poly.paramArea * areaScale;
+            poly.centroid = {
+                std::clamp(cx6 / (T(3) * signedArea2), T(0), T(1)),
+                std::clamp(cy6 / (T(3) * signedArea2), T(0), T(1)),
+            };
+            poly.u1Min = poly.u1Max = poly.vertices[0][0];
+            poly.u2Min = poly.u2Max = poly.vertices[0][1];
+            for (const auto& v : poly.vertices)
+            {
+                poly.u1Min = std::min(poly.u1Min, v[0]);
+                poly.u1Max = std::max(poly.u1Max, v[0]);
+                poly.u2Min = std::min(poly.u2Min, v[1]);
+                poly.u2Max = std::max(poly.u2Max, v[1]);
+            }
+        }
+        return geometry;
+    }
+
     mfa::PointSet<T>& sourceInput() { return *sourceInput_; }
+    const mfa::PointSet<T>& sourceInput() const { return *sourceInput_; }
     mfa::PointSet<T>& sourceFitInput() { return trainSourceInput_ ? *trainSourceInput_ : *sourceInput_; }
+    const mfa::PointSet<T>& sourceFitInput() const { return trainSourceInput_ ? *trainSourceInput_ : *sourceInput_; }
     mfa::PointSet<T>& targetInput() { return *targetInput_; }
     std::unique_ptr<mfa::PointSet<T>> releaseSource() { trainSourceInput_.reset(); return std::move(sourceInput_); }
     std::unique_ptr<mfa::PointSet<T>> releaseTarget() { return std::move(targetInput_); }
@@ -728,6 +823,7 @@ class RemapDomain
     mfa::BoundingSpace<T> totalBoundingSpace_;
     VectorX<T> sourceHeights_;
     std::vector<ConservationLayer<T>> conservationLayers_;
+    std::vector<ConservationLayer<T>> extrudedLayers_;
     VectorX<T> targetHeights_;
     std::vector<T> sourceLevelMeanHeights_;
     T minHeight_;

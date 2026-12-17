@@ -4,6 +4,9 @@
 #ifndef MFA_REMAP_CBLOCK2_HPP
 #define MFA_REMAP_CBLOCK2_HPP
 
+#include <cmath>
+#include <fstream>
+#include <iomanip>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,6 +41,12 @@ struct CBlock2 : public BlockBase<T>
     bool useDeterministicTargetPlane = false;
     bool combineScienceVariables = false;
     bool reverseSerializationActivated = false;
+    bool uniformVerticalKnots = false;
+    bool fieldAdaptiveVerticalKnots = false;
+    T fieldKnotGamma = static_cast<T>(0.65);
+    T fieldKnotFloor = static_cast<T>(0.10);
+    T fieldKnotCap = static_cast<T>(0.95);
+    bool cellAverageMetrics = false;
     T conservationWeight = 0;
     int conservationTiles = 0;
     T holdoutFraction = 0;
@@ -93,6 +102,7 @@ struct CBlock2 : public BlockBase<T>
         configuration.deterministicTargetPlane = useDeterministicTargetPlane;
         configuration.combineScienceVariables = combineScienceVariables;
         configuration.conservationTiles = conservationTiles;
+        configuration.cellAverageMetrics = cellAverageMetrics;
         configuration.holdoutFraction = holdoutFraction;
         configuration.holdoutSeed = holdoutSeed;
         remapDomain = std::make_unique<RemapDomain<T>>(*remapMeshes, std::move(configuration));
@@ -126,18 +136,30 @@ struct CBlock2 : public BlockBase<T>
         remapDomain->setParameterizations();
     }
 
+    VerticalKnotConfig<T> verticalKnotConfig() const
+    {
+        VerticalKnotConfig<T> cfg;
+        cfg.uniform = uniformVerticalKnots;
+        cfg.fieldAdaptive = fieldAdaptiveVerticalKnots;
+        cfg.gamma = fieldKnotGamma;
+        cfg.floor = fieldKnotFloor;
+        cfg.maxPerGap = fieldKnotCap;
+        return cfg;
+    }
+
     void fitSourceOnly(const diy::Master::ProxyWithLink& cp, mfa::MFAInfo& info)
     {
         remapDomain->setSourceOnlyParameterization();
         this->setup_MFA(cp, info);
-        remapModels.fitSource(*mfa, *remapDomain, info, dumpMatrices, conservationWeight);
+        remapModels.fitSource(*mfa, *remapDomain, info, dumpMatrices, conservationWeight,
+                              nullptr, verticalKnotConfig());
         input = remapDomain->releaseSource().release();
     }
 
     void computeRemap(mfa::MFAInfo& info)
     {
         auto forwardApproximation = remapModels.applyForward(
-            *mfa, *remapDomain, info, dumpMatrices, conservationWeight);
+            *mfa, *remapDomain, info, dumpMatrices, conservationWeight, verticalKnotConfig());
 
         using Database = typename RemapMeshes<T>::Database;
         moab::Tag locationTag = remapMeshes->targetTag("ROMS3DLocations");
@@ -194,6 +216,72 @@ struct CBlock2 : public BlockBase<T>
     void writeSourceReconstructionMetrics(const std::string& filename)
     {
         output().writeSourceReconstructionMetrics(filename);
+    }
+
+    void writeCellAverageMetrics(const std::string& filename)
+    {
+        if (!mfa || !input || !remapModels.sourceReconstruction())
+        {
+            fmt::print(stderr, "ERROR: Forward MFA and source reconstruction must be ready before cell-average metrics.\n");
+            std::exit(1);
+        }
+        const auto geometry = remapDomain->cellIntegralGeometry();
+        remap_cell_integrals::evaluateAndWriteMetrics(
+            *mfa, *input, *remapModels.sourceReconstruction(), geometry,
+            remapDomain->sourceCellIDs(), remapDomain->sourceElementIsCore(),
+            remapDomain->sourceElementIsHeldOut(), remapDomain->variableNames(),
+            geomDim, remapDomain->maximumLevel(), filename);
+    }
+
+    void writeSourceLevelSliceCSV(int level, const std::string& filename)
+    {
+        if (!input || !remapModels.sourceReconstruction())
+        {
+            fmt::print(stderr, "ERROR: Source reconstruction must be ready before dumping level slice.\n");
+            std::exit(1);
+        }
+        const auto& cellIDs = remapDomain->sourceCellIDs();
+        const auto& isCore = remapDomain->sourceElementIsCore();
+        const auto& recon = *remapModels.sourceReconstruction();
+        const auto& vnames = remapDomain->variableNames();
+        const int nVars = static_cast<int>(vnames.size());
+        const T minH = remapDomain->minHeight();
+        const T maxH = remapDomain->maxHeight();
+        constexpr double rad2deg = 180.0 / 3.14159265358979323846;
+
+        std::ofstream out(filename);
+        out << std::setprecision(10);
+        out << "col_idx,lon,lat,u1,u2,u3,depth_m";
+        for (int v = 0; v < nVars; ++v)
+            out << ",true_" << v << ",mfa_" << v << ",err_" << v;
+        out << "\n";
+
+        for (size_t e = 0; e < cellIDs.size(); ++e)
+        {
+            if (e >= isCore.size() || !isCore[e])
+                continue;
+            if (level < 0 || static_cast<size_t>(level) >= cellIDs[e].size())
+                continue;
+            const int cid = cellIDs[e][level];
+            const double x = static_cast<double>(input->domain(cid, 0));
+            const double y = static_cast<double>(input->domain(cid, 1));
+            const double z = static_cast<double>(input->domain(cid, 2));
+            const double r = std::sqrt(x * x + y * y + z * z);
+            const double lon = std::atan2(y, x) * rad2deg;
+            const double lat = std::asin(std::max(-1.0, std::min(1.0, z / r))) * rad2deg;
+            const double u1 = static_cast<double>(input->params->param_list(cid, 0));
+            const double u2 = static_cast<double>(input->params->param_list(cid, 1));
+            const double u3 = static_cast<double>(input->params->param_list(cid, 2));
+            const double depthM = -(static_cast<double>(minH) + u3 * static_cast<double>(maxH - minH));
+            out << e << "," << lon << "," << lat << "," << u1 << "," << u2 << "," << u3 << "," << depthM;
+            for (int v = 0; v < nVars; ++v)
+            {
+                const double tval = static_cast<double>(input->domain(cid, geomDim + v));
+                const double mval = static_cast<double>(recon.domain(cid, geomDim + v));
+                out << "," << tval << "," << mval << "," << (mval - tval);
+            }
+            out << "\n";
+        }
     }
 
     void writeTargetFieldMetrics(const std::string& filename)

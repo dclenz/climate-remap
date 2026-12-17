@@ -1,0 +1,734 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[margin=0.8in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf,skip=6pt]{caption}
+\usepackage[colorlinks=true,linkcolor=NavyBlue,citecolor=NavyBlue,urlcolor=NavyBlue]{hyperref}
+
+\definecolor{NavyBlue}{HTML}{004C78}
+\definecolor{AccentTeal}{HTML}{007A5E}
+\definecolor{CalloutBg}{HTML}{F4F8FB}
+\definecolor{CalloutRule}{HTML}{0072B2}
+\definecolor{StoryBg}{HTML}{FAF8F4}
+\definecolor{StoryRule}{HTML}{D55E00}
+\definecolor{MutedGray}{HTML}{55626B}
+
+\graphicspath{{figures/}}
+
+\setlength{\parskip}{4.5pt}
+\setlength{\parindent}{0pt}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.82}
+
+% Compact callout box using standard tabular/color primitives
+\newenvironment{calloutbox}[1]{%
+  \par\medskip\noindent
+  \begin{tabular}{!{\color{CalloutRule}\vrule width 2.2pt}p{\dimexpr\linewidth-2\tabcolsep-2.2pt\relax}}
+  \rowcolor{CalloutBg}%
+  \textbf{\color{NavyBlue}#1}\par\vspace{2pt}%
+}{%
+  \end{tabular}\par\medskip
+}
+
+\newenvironment{storybox}[2]{%
+  \par\medskip\noindent
+  \begin{tabular}{!{\color{StoryRule}\vrule width 2.2pt}p{\dimexpr\linewidth-2\tabcolsep-2.2pt\relax}}
+  \textbf{\color{NavyBlue}Finding #1: #2}\par\vspace{3pt}%
+}{%
+  \end{tabular}\par\medskip
+}
+
+% Convenience macros for consistent notation
+\newcommand{\fhat}{\widehat{f}}
+\newcommand{\fbar}{\overline{\widehat{f}}}
+\newcommand{\ybar}{\bar{y}}
+\newcommand{\xc}{\mathbf{x}_{e,k}}
+\newcommand{\Om}{\Omega_{e,k}}
+\newcommand{\dFV}{\delta^{\mathrm{FV}}}
+\newcommand{\sOm}{\sigma_{\Omega}}
+\newcommand{\RMSEpt}{\mathrm{RMSE}^{\mathrm{pt}}}
+\newcommand{\RMSEavg}{\mathrm{RMSE}^{\mathrm{avg}}}
+\newcommand{\RMSEvol}{\mathrm{RMSE}^{\mathrm{avg}}_{\mathrm{vol}}}
+\newcommand{\degC}{^\circ\mathrm{C}}
+
+\title{\vspace{-1.2em}\textbf{Pointwise vs.\ Finite-Volume Cell-Average Error Analysis\\for MFA Climate Mesh Remapping}\\[4pt]
+\large Supplemental Technical Note: Definitions, Quadrature Methods, and Three-Domain Results}
+\author{MPAS--ROMS Functional Remapping Project}
+\date{Supplemental Reference Document}
+
+\begin{document}
+\maketitle
+\vspace{-1.0em}
+
+\begin{calloutbox}{Executive Summary}
+Finite-volume ocean models such as MPAS-Ocean store cell-averaged tracer values $\ybar_{e,k}$ associated with cell centroids $\xc$, whereas Multivariate Functional Approximation (MFA) fits a continuous tensor-product B-spline $\fhat(x,y,z)$. Assessing an MFA fit solely via pointwise centroid residuals leaves open whether continuous variation inside each Voronoi prism introduces hidden finite-volume error. Across three regional ocean domains (Niskine, Bay of Bengal, Gulf Stream; $p=2$, $c_{\mathrm{target}}=1$, adaptive vertical knots), exact prism integration reveals five conclusions:
+\begin{enumerate}[leftmargin=1.4em,itemsep=2pt,topsep=3pt]
+  \item \textbf{Pointwise RMSE is slightly conservative, not optimistic:} exact cell-average RMSE is lower than pointwise RMSE on every domain ($-0.4\%$ to $-5.1\%$ on full meshes; $-24.4\%$ on Niskine $10\%$ holdout).
+  \item \textbf{Large intra-cell variation ($\sOm$) does not imply large cell-average shift ($\dFV$):} linear gradients cancel over a cell, so $\dFV$ is $3\times$--$7\times$ smaller than RMSE on Bay of Bengal and Gulf Stream despite large $\sOm$.
+  \item \textbf{Volume weighting cuts error $1.4\times$--$3.8\times$:} error concentrates in thin upper-ocean layers while thick abyssal layers are smooth and well resolved.
+  \item \textbf{Exact Green's-theorem prism integration is fast and machine-accurate:} it satisfies partition of unity to $\le 2.5\times 10^{-12}$, agrees with 6-pt Dunavant quadrature to $10^{-6}$, runs in $0.09$--$1.92\,\mathrm{s}$, and avoids errors up to $0.146\,\degC$ seen in a 1-pt-per-triangle baseline.
+  \item \textbf{Pointwise fitting leaves a curvature-induced integral bias that soft conservation removes:} on Bay of Bengal ($35^3$), unconstrained pointwise bias is $+8.4\times 10^{-6}\,\degC$ while cell-average bias is $+1.15\times 10^{-3}\,\degC$ ($+5.07\times 10^{-3}\,\degC$ volume-weighted); soft conservation ($w=100$) cuts global integral bias by $347\times$--$383\times$ with $<1\%$ cell-average RMSE change.
+\end{enumerate}
+\end{calloutbox}
+
+% ============================================================================
+\section{Motivation and Evaluation Setting}
+\label{sec:motivation}
+% ============================================================================
+
+In finite-volume ocean models such as MPAS-Ocean, each prognostic scalar $y$ (temperature or salinity) stored at horizontal Voronoi column $e$ and vertical layer $k$ represents the \emph{cell volume average} over the extruded polygonal prism $\Om = P_e \times [z^{\mathrm{bot}}_{e,k}, z^{\mathrm{top}}_{e,k}]$, rather than a pointwise sample at the centroid $\xc = (x_e, y_e, z_{e,k})$. When an MFA spline $\fhat(x,y,z)$ is fit to MPAS data via centroid least squares and evaluated on target ROMS cells, standard pointwise RMSE measures $|\fhat(\xc) - \ybar_{e,k}|$. A natural finite-volume critique is whether $|\fhat(\xc) - \ybar_{e,k}|$ understates (or misrepresents) the true discrepancy between the continuous spline's cell average $\fbar_{e,k} = \frac{1}{V_{e,k}}\iiint_{\Om}\fhat\,dV$ and the discrete finite-volume value $\ybar_{e,k}$.
+
+This supplement evaluates that question in \textbf{Setting A} (source-mesh finite-volume consistency): we compare $\fhat(\xc)$ and $\fbar_{e,k}$ directly against $\ybar_{e,k}$ on every wet MPAS core prism $\Om$ across three regional testbeds---Niskine ($60{,}023$ core cells, $987$ columns), Bay of Bengal ($328{,}264$ core cells, $6{,}396$ columns), and Gulf Stream ($1{,}178{,}163$ core cells, $18{,}410$ columns)---using quadratic ($p=2$) tensor-product B-splines with adaptive vertical knots and regularization target $c_{\mathrm{target}}=1$. Evaluating Setting A first isolates finite-volume averaging effects from cross-mesh geometry differences (Setting B) and determines whether a full cell-average (histopolation) MFA objective (Phase 2) is warranted.
+
+To ensure exact consistency between prism geometry and centroid locations, each MPAS prism uses extruded layer bounds $[z^{\mathrm{bot}}_{e,k}, z^{\mathrm{top}}_{e,k}]$ whose vertical midpoint $\frac{1}{2}(z^{\mathrm{bot}}_{e,k} + z^{\mathrm{top}}_{e,k})$ matches the stored centroid height $z_{e,k}$ identically, with cell volume $V_{e,k} = A_e \Delta z_{e,k}$ where $A_e = \mathrm{Area}(P_e)$ and $\Delta z_{e,k} = z^{\mathrm{top}}_{e,k} - z^{\mathrm{bot}}_{e,k}$.
+
+% ============================================================================
+\section{Metric Definitions and Visual Intuition}
+\label{sec:definitions}
+% ============================================================================
+
+Figure~\ref{fig:metric_intuition} illustrates all key quantities on a single cell cross-section so that each formula below can be recognized immediately. Table~\ref{tab:glossary} provides a compact reference glossary.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{supp_metric_intuition.pdf}
+  \caption{\textbf{Visual guide to cell-average error metrics.}
+  \textbf{(a)} A purely linear gradient across a cell produces substantial intra-cell standard deviation ($\sOm > 0$, purple band), yet its cell average $\fbar$ coincides identically with its centroid value $\fhat(\mathbf{x}_c)$, giving zero curvature shift ($\dFV = 0$).
+  \textbf{(b)} When the spline curves inside the cell ($H_f \neq 0$, e.g.\ across a thermocline knee or sharp front), $\fbar$ shifts away from $\fhat(\mathbf{x}_c)$ by $\dFV = \fbar - \fhat(\mathbf{x}_c)$, linking the cell-average residual to the pointwise residual via $e^{\mathrm{avg}} = e^{\mathrm{pt}} + \dFV$.}
+  \label{fig:metric_intuition}
+\end{figure}
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{\textbf{Quick-reference glossary of symbols and metrics.} All sums run over the set $\mathcal{C}$ of $N$ wet core cells (or held-out core cells in $10\%$ holdout tests).}
+  \label{tab:glossary}
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabularx}{\linewidth}{@{} l l X @{}}
+    \toprule
+    \textbf{Symbol} & \textbf{Name} & \textbf{Definition / Physical Meaning} \\
+    \midrule
+    $\Om,\, V_{e,k}$ & Voronoi prism \& volume & Extruded cell $P_e \times [z^{\mathrm{bot}}_{e,k}, z^{\mathrm{top}}_{e,k}]$ with $V_{e,k} = A_e \Delta z_{e,k}$ and centroid $\xc$. \\
+    $\ybar_{e,k}$ & MPAS cell average & Finite-volume tracer value stored at cell $(e,k)$. \\
+    $\fhat(\xc)$ & Centroid evaluation & Continuous MFA spline evaluated pointwise at cell centroid $\xc$. \\
+    $\fbar_{e,k}$ & Exact spline cell average & Volume average $\frac{1}{V_{e,k}}\iiint_{\Om} \fhat(x,y,z)\,dV$ computed via Green's theorem. \\
+    $e^{\mathrm{pt}}_{e,k},\; e^{\mathrm{avg}}_{e,k}$ & Pointwise \& cell-avg residual & $e^{\mathrm{pt}}_{e,k} = \fhat(\xc) - \ybar_{e,k}$ and $e^{\mathrm{avg}}_{e,k} = \fbar_{e,k} - \ybar_{e,k}$. \\
+    $\dFV_{e,k}$ & Curvature (FV) shift & $\fbar_{e,k} - \fhat(\xc) = e^{\mathrm{avg}}_{e,k} - e^{\mathrm{pt}}_{e,k}$; depends only on $2^{\text{nd}}$- and higher-order curvature. \\
+    $\sOm$ ($\sigma_{\Om}$) & Intra-cell std.\ dev. & RMS variation of $\fhat$ about its own mean $\fbar_{e,k}$ inside $\Om$ (dominated by linear slope). \\
+    $\RMSEpt,\, \RMSEavg$ & Unweighted RMSE & Root-mean-square of $e^{\mathrm{pt}}_{e,k}$ or $e^{\mathrm{avg}}_{e,k}$ giving every cell equal weight ($1/N$). \\
+    $\RMSEvol$ & Volume-weighted RMSE & Cell-average RMSE weighted by cell volume $V_{e,k} / \sum V$; reflects tracer inventory error. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Cell Average and Residual Decomposition}
+For any wet MPAS prism $\Om$ with volume $V_{e,k}$, the continuous MFA spline's exact cell average is
+\begin{equation}
+  \fbar_{e,k} \;=\; \frac{1}{V_{e,k}} \iiint_{\Om} \fhat(x,y,z)\,dV.
+  \label{eq:cell_avg}
+\end{equation}
+Comparing either the centroid evaluation $\fhat(\xc)$ or the cell average $\fbar_{e,k}$ against the MPAS finite-volume value $\ybar_{e,k}$ defines the pointwise and cell-average residuals:
+\begin{equation}
+  e^{\mathrm{pt}}_{e,k} \;=\; \fhat(\xc) - \ybar_{e,k},
+  \qquad
+  e^{\mathrm{avg}}_{e,k} \;=\; \fbar_{e,k} - \ybar_{e,k},
+  \qquad
+  e^{\mathrm{avg}}_{e,k} \;=\; e^{\mathrm{pt}}_{e,k} + \dFV_{e,k},
+  \label{eq:residuals}
+\end{equation}
+where $\dFV_{e,k} \coloneqq \fbar_{e,k} - \fhat(\xc)$ is the \emph{finite-volume curvature shift} defined in Section~\ref{sec:curvature_and_sigma}.
+
+\subsection{Unweighted vs.\ Volume-Weighted RMSE and Bias}
+Over a set $\mathcal{C}$ of $N$ cells with total wet volume $V_{\mathrm{tot}} = \sum_{(e,k)\in\mathcal{C}} V_{e,k}$, we report both equal-cell-weight (unweighted) and volume-weighted root-mean-square errors:
+\begin{align}
+  \RMSEpt &= \sqrt{\frac{1}{N} \sum_{(e,k)\in\mathcal{C}} \big(e^{\mathrm{pt}}_{e,k}\big)^2},
+  &
+  \RMSEavg &= \sqrt{\frac{1}{N} \sum_{(e,k)\in\mathcal{C}} \big(e^{\mathrm{avg}}_{e,k}\big)^2},
+  \label{eq:rmse_unwtd} \\[4pt]
+  \mathrm{RMSE}^{\mathrm{pt}}_{\mathrm{vol}} &= \sqrt{\frac{1}{V_{\mathrm{tot}}} \sum_{(e,k)\in\mathcal{C}} V_{e,k}\,\big(e^{\mathrm{pt}}_{e,k}\big)^2},
+  &
+  \RMSEvol &= \sqrt{\frac{1}{V_{\mathrm{tot}}} \sum_{(e,k)\in\mathcal{C}} V_{e,k}\,\big(e^{\mathrm{avg}}_{e,k}\big)^2}.
+  \label{eq:rmse_vol}
+\end{align}
+Corresponding biases are $\mathrm{Bias}^{\mathrm{pt}} = \frac{1}{N}\sum e^{\mathrm{pt}}_{e,k}$, $\mathrm{Bias}^{\mathrm{avg}} = \frac{1}{N}\sum e^{\mathrm{avg}}_{e,k}$, and the global volume-weighted mean integral error $\mathrm{Bias}^{\mathrm{avg}}_{\mathrm{vol}} = \frac{1}{V_{\mathrm{tot}}}\sum V_{e,k}\, e^{\mathrm{avg}}_{e,k}$. Unweighted RMSE emphasizes finely spaced surface layers (where ocean vertical resolution is $\sim 2$--$10\,\mathrm{m}$), whereas volume-weighted RMSE weights cells in proportion to physical heat or salt content (where deep layers are $100$--$250\,\mathrm{m}$ thick).
+
+\subsection{Curvature Shift (\texorpdfstring{$\dFV$}{delta-FV}) vs.\ Intra-Cell Standard Deviation (\texorpdfstring{$\sOm$}{sigma-Omega})}
+\label{sec:curvature_and_sigma}
+Two distinct within-cell diagnostics clarify why cell variation and cell-average shift behave very differently:
+\begin{align}
+  \dFV_{e,k} &\;=\; \fbar_{e,k} - \fhat(\xc),
+  \label{eq:fv_shift} \\[4pt]
+  \sigma_{\Om} &\;=\; \sqrt{\frac{1}{V_{e,k}} \iiint_{\Om} \Big(\fhat(\mathbf{x}) - \fbar_{e,k}\Big)^2 dV}.
+  \label{eq:intracell_std}
+\end{align}
+Expanding $\fhat(\mathbf{x})$ in a Taylor series around the prism centroid $\xc$ (for which $\iiint_{\Om} (\mathbf{x}-\xc)\,dV = \mathbf{0}$ identically) yields
+\begin{equation}
+  \dFV_{e,k}
+  \;\approx\;
+  \frac{1}{2}\,\mathrm{tr}\!\Big(H_{\fhat}(\xc)\,\mathbf{M}_{\Om}\Big),
+  \qquad
+  \text{where}\quad
+  \mathbf{M}_{\Om} = \frac{1}{V_{e,k}} \iiint_{\Om} (\mathbf{x}-\xc)(\mathbf{x}-\xc)^\top\,dV
+  \label{eq:taylor_shift}
+\end{equation}
+is the cell's geometric second-moment tensor (with vertical component $\frac{1}{12}\Delta z_{e,k}^2$) and $H_{\fhat}$ is the Hessian of $\fhat$. By contrast, the leading term of $\sigma_{\Om}$ is first-order in the gradient:
+\begin{equation}
+  \sigma_{\Om} \;\approx\; \sqrt{\nabla \fhat(\xc)^\top\,\mathbf{M}_{\Om}\,\nabla \fhat(\xc)} \;=\; O(h\,\|\nabla\fhat\|),
+  \qquad\text{whereas}\qquad
+  \dFV_{e,k} \;=\; O(h^2\,\|H_{\fhat}\|).
+  \label{eq:grad_vs_curv}
+\end{equation}
+Equations~\eqref{eq:taylor_shift}--\eqref{eq:grad_vs_curv} explain Figure~\ref{fig:metric_intuition}: a steep but nearly linear stratification produces large $\sigma_{\Om}$ while leaving $\dFV_{e,k} \approx 0$; only \emph{curvature} (convex/concave bending across a pycnocline knee or sharp frontal boundary) shifts $\fbar_{e,k}$ away from $\fhat(\xc)$. Across a domain we summarize both diagnostics by their RMS values $\mathrm{RMS}(\dFV)$ and $\mathrm{RMS}(\sOm)$, as well as their 99th percentiles and maxima.
+
+% ============================================================================
+\section{Methods for Computing Cell Averages on Voronoi Prisms}
+\label{sec:methods}
+% ============================================================================
+
+Because a 3D MFA model is a tensor-product B-spline $\fhat(u_1,u_2,u_3) = \sum_{i,j,l} P_{i,j,l}\,N_i(u_1)N_j(u_2)N_l(u_3)$ in normalized coordinates $\mathbf{u} \in [0,1]^3$, its integrand is piecewise polynomial on the tensor-product knot grid. An MPAS prism $\Om = P_e \times [z^{\mathrm{bot}}_{e,k}, z^{\mathrm{top}}_{e,k}]$ has an arbitrary convex $n$-gon footprint ($n \in \{5,6,7\}$) that crosses horizontal knot lines $\xi_r, \eta_s$ obliquely, and vertical layer bounds that may cross vertical knots $\zeta_t$. We implemented and benchmarked three integration methods (Figure~\ref{fig:quad_methods}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{supp_quadrature_methods.pdf}
+  \caption{\textbf{Comparison of the three horizontal prism-averaging methods studied} on an illustrative MPAS Voronoi hexagon crossing horizontal B-spline knot lines $\xi_r, \eta_s$ (dashed gray).
+  \textbf{(a) Exact Green's theorem:} converts the 2D polygon integral into 1D line integrals along oriented edges (blue: $du_2 > 0$, orange: $du_2 < 0$), split at knot-edge intersections (teal diamonds) and integrated with 4-pt Gauss--Legendre nodes (open circles) using the exact B-spline antiderivative from $u_{1,\min}$ (dotted purple).
+  \textbf{(b) Triangle-fan 6-pt Dunavant:} triangulates from the centroid into $n$ triangles and places 6 degree-4 Dunavant nodes per triangle (36 nodes here), crossed by knot lines without 2D clipping; paired with knot-split 3-pt GL vertically.
+  \textbf{(c) 1-pt-per-triangle baseline:} evaluates $\fhat$ at the $n$ sub-triangle centroids at the layer midpoint $z_{e,k}$.}
+  \label{fig:quad_methods}
+\end{figure}
+
+\subsection{Method 1 (Primary / Exact): Green's Theorem on 1D Knot-Split Edges + Exact Vertical \texttt{IntBasisFun}}
+Because the prism is vertically extruded, the 3D cell average of every basis product factorizes exactly into a horizontal polygon average times a 1D vertical average:
+\begin{equation}
+  \begin{aligned}
+    \fbar_{e,k}
+    &\;=\;
+    \sum_{i,j,l} P_{i,j,l} \, \bar{I}^{(xy)}_{e,i,j} \, \bar{I}^{(z)}_{e,k,l}, \\[4pt]
+    \bar{I}^{(xy)}_{e,i,j} &= \frac{1}{A_e^{(u)}} \iint_{P_e^{(u)}} N_i(u_1) N_j(u_2)\,du_1\,du_2,
+    \qquad
+    \bar{I}^{(z)}_{e,k,l} = \frac{1}{\Delta u_{3,e,k}} \int_{u_{3,\mathrm{bot}}}^{u_{3,\mathrm{top}}} N_l(u_3)\,du_3.
+  \end{aligned}
+  \label{eq:tensor_factor}
+\end{equation}
+For the vertical factor $\bar{I}^{(z)}_{e,k,l}$, MFA already provides exact analytic B-spline integration (\texttt{IntBasisFun}). For the horizontal polygon $P_e^{(u)}$, let $F_i(u_1) = \int_{u_{1,\min}}^{u_1} N_i(s)\,ds$ be the exact 1D antiderivative of $N_i$ (a degree-$(p+1)$ B-spline evaluated via \texttt{IntBasisFun} from the polygon's leftmost coordinate $u_{1,\min}$). Since $\frac{\partial}{\partial u_1}\!\big[F_i(u_1) N_j(u_2)\big] = N_i(u_1) N_j(u_2)$, Green's theorem converts the 2D interior integral into a 1D boundary integral over the $n$ oriented edges of $\partial P_e^{(u)}$:
+\begin{equation}
+  \iint_{P_e^{(u)}} N_i(u_1) N_j(u_2)\,du_1\,du_2
+  \;=\;
+  \oint_{\partial P_e^{(u)}} F_i(u_1)\,N_j(u_2)\,du_2
+  \;=\;
+  \sum_{m=1}^{n} \Delta u_{2,m} \int_{0}^{1} F_i\!\big(u_{1,m}(t)\big)\,N_j\!\big(u_{2,m}(t)\big)\,dt.
+  \label{eq:greens_thm}
+\end{equation}
+Along each straight edge $\mathbf{u}_m(t) = (1-t)\mathbf{v}_m + t\mathbf{v}_{m+1}$, splitting $[0,1]$ at the few $t$-values where the edge crosses any $u_1$- or $u_2$-knot line guarantees that the integrand on every sub-segment is a pure 1D polynomial of degree $(p_1+1)+p_2 = p_1+p_2+1$ (degree $5$ for $p=2$). Our implementation automatically selects Gauss--Legendre order $\min\!\big(6,\,\lfloor(p_1+p_2+1)/2\rfloor + 1\big)$ per sub-segment (3-point GL for $p=2$, 4-point for $p=3$, 5-point for $p=4$), making Green's theorem mathematically exact for all spline degrees $p \le 5$.
+
+\textbf{Key advantages:} (i) exact to machine precision with zero 2D polygon clipping or triangulation; (ii) the horizontal weight matrix $\bar{I}^{(xy)}_{e,i,j}$ depends only on the column footprint $P_e$, so it is computed \emph{once per horizontal column} and reused across all $60$--$100$ vertical layers and all scalar fields; (iii) general-purpose and directly reusable in the core MFA library for any planar polygon or extruded prism.
+
+\subsection{Method 2 (Cross-Check \& Intra-Cell Variance): Unclipped Triangle-Fan 6-pt Dunavant}
+To independently validate Green's theorem and simultaneously compute $\sigma_{\Om}$ (which requires integrating $\fhat^2$), we fan $P_e$ from its centroid into $n$ triangles and apply the symmetric 6-point Dunavant rule (exact for all 2D polynomials up to total degree $4$) on each triangle, crossed with knot-split 3-point Gauss--Legendre in $z$ (exact up to degree $5$ in $z$). For a $p=2$ spline, a single tensor-product polynomial has total degree $2+2=4$ horizontally, so this rule is exact whenever a triangle lies inside one knot span and $O(h^4)$ when a knot line slices across a triangle. Using the same quadrature weights $w_q$ ($\sum_q w_q = 1$), both the cell average $\fbar^{\mathrm{Dun}}_{e,k} = \sum_q w_q \fhat(\mathbf{x}_q)$ and intra-cell standard deviation $\sigma_{\Om} = \big[\sum_q w_q (\fhat(\mathbf{x}_q) - \fbar^{\mathrm{Dun}}_{e,k})^2\big]^{1/2}$ follow in a single pass.
+
+\subsection{Method 3 (Collaborator Baseline): 1-Point-per-Triangle \texorpdfstring{$\times$}{x} Vertical Midpoint}
+To benchmark a simple finite-volume approximation commonly suggested for hexagonal meshes, we also evaluate $\fhat$ at the centroid of each of the $n$ fan triangles at the layer vertical midpoint $z_{e,k}$ and take the area-weighted average of those $n$ values. This rule integrates linear horizontal fields exactly (degree 1) but omits horizontal quadratic curvature and all vertical variation across $[z^{\mathrm{bot}}_{e,k}, z^{\mathrm{top}}_{e,k}]$.
+
+\emph{Note on 2D knot-clipped triangulation:} Clipping each $P_e$ against the 2D knot grid (e.g.\ Sutherland--Hodgman) and applying degree-4 Dunavant on each clipped sub-triangle would also be exact for $p=2$, but requires 2D polygon-clipping geometry and substantially more evaluations per column than Green's theorem, which achieves the same exactness via trivial 1D line-knot intersections.
+
+\subsection{Verification and Runtime Benchmark}
+Table~\ref{tab:quadrature} summarizes verification across all three datasets. Exact partition of unity ($\max_e |\sum_{i,j} \bar{I}^{(xy)}_{e,i,j} - 1|$) holds to $1.3\times 10^{-13}$--$2.5\times 10^{-12}$ across all $25{,}793$ unique Voronoi columns. Unclipped 6-pt Dunavant matches Green's theorem to $10^{-6}$ RMS ($4$--$5$ orders of magnitude below physical RMSE), confirming both implementations independently. By contrast, the 1-pt-per-triangle rule differs by up to $0.146\,\degC$ on Gulf Stream and $0.038\,\degC$ on Bay of Bengal. Running all three integrators plus $\sigma_{\Om}$ combined takes only $0.09$--$1.92\,\mathrm{s}$ (a small fraction of MFA encoding time).
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \caption{\textbf{Quadrature verification and runtime across all three domains} (core wet cells, $p=2$, $c_{\mathrm{target}}=1$, $w=0$). Discrepancies are measured relative to exact Green's theorem (T in $\degC$, S in PSU). Wall time covers all three methods plus $\sOm$ for both tracers.}
+  \label{tab:quadrature}
+  \renewcommand{\arraystretch}{1.15}
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{@{} l r r c l r r r r r @{}}
+    \toprule
+    & & & & & \multicolumn{2}{c}{\textbf{6-pt Dunavant vs.\ Green}} & \multicolumn{2}{c}{\textbf{1-pt/Tri vs.\ Green}} & \textbf{Wall} \\
+    \cmidrule(lr){6-7} \cmidrule(lr){8-9}
+    \textbf{Domain (Grid)} & \textbf{Cols} & \textbf{Core Cells} & \textbf{POU Err.} & \textbf{Var} & \textbf{RMS} & \textbf{Max} & \textbf{RMS} & \textbf{Max} & \textbf{Time} \\
+    \midrule
+    Niskine ($25{\times}25{\times}31$) & $987$ & $60{,}023$ & $1.30{\times}10^{-13}$ & T & $3.81{\times}10^{-6}$ & $5.27{\times}10^{-5}$ & $1.94{\times}10^{-3}$ & $0.0125$ & $0.09\,\mathrm{s}$ \\
+    & & & & S & $5.32{\times}10^{-7}$ & $7.09{\times}10^{-6}$ & $2.55{\times}10^{-4}$ & $0.0022$ & \\
+    \midrule
+    BoB ($35^3$) & $6{,}396$ & $328{,}264$ & $7.36{\times}10^{-13}$ & T & $1.09{\times}10^{-6}$ & $3.92{\times}10^{-5}$ & $3.81{\times}10^{-3}$ & $0.0377$ & $0.54\,\mathrm{s}$ \\
+    & & & & S & $8.50{\times}10^{-7}$ & $5.04{\times}10^{-5}$ & $1.67{\times}10^{-3}$ & $0.0424$ & \\
+    \midrule
+    Gulf Str.\ ($40^3$) & $18{,}410$ & $1{,}178{,}163$ & $2.51{\times}10^{-12}$ & T & $4.70{\times}10^{-6}$ & $1.90{\times}10^{-4}$ & $6.32{\times}10^{-3}$ & $0.1460$ & $1.92\,\mathrm{s}$ \\
+    & & & & S & $1.04{\times}10^{-6}$ & $7.52{\times}10^{-5}$ & $2.08{\times}10^{-3}$ & $0.0460$ & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ============================================================================
+\section{Three-Domain Results and Key Comparisons}
+\label{sec:results}
+% ============================================================================
+
+Table~\ref{tab:full_results} compiles the complete Setting A results across all three domains, including $10\%$ random cell holdout evaluations and soft-conserved models ($w=100$, $4{\times}4$ tiles). Figures~\ref{fig:story_bars} and~\ref{fig:depth_profiles} synthesize the scale hierarchy across domains and depth levels. Below, we highlight five specific comparisons where the data justify concrete conclusions.
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \caption{\textbf{Pointwise vs.\ exact cell-average reconstruction metrics across all three domains} ($p=2$, $c_{\mathrm{target}}=1$, adaptive vertical knots). Temperature is in $\degC$; Salinity is in PSU. ``$\Delta$'' denotes the percent change from $\RMSEpt$ to $\RMSEavg$. Curvature shift $\dFV$ and intra-cell std.\ dev.\ $\sOm$ are reported as unweighted RMS.}
+  \label{tab:full_results}
+  \renewcommand{\arraystretch}{1.14}
+  \setlength{\tabcolsep}{3.3pt}
+  \begin{tabular}{@{} l l c r r r r r r r r @{}}
+    \toprule
+    \textbf{Domain} & \textbf{Case} & \textbf{Var} & $\RMSEpt$ & $\RMSEavg$ & $\Delta$ & $\RMSEvol$ & $\mathrm{Bias}^{\mathrm{pt}}$ & $\mathrm{Bias}^{\mathrm{avg}}$ & $\mathrm{RMS}(\dFV)$ & $\mathrm{RMS}(\sOm)$ \\
+    \midrule
+    Niskine & Core ($w{=}0$) & T & $0.01380$ & $0.01310$ & $-5.1\%$ & $0.00954$ & $-1.2{\times}10^{-5}$ & $+2.4{\times}10^{-4}$ & $0.01212$ & $0.0748$ \\
+    ($25{\times}25{\times}31$) & Core ($w{=}0$) & S & $0.00183$ & $0.00180$ & $-1.6\%$ & $0.00128$ & $-3.8{\times}10^{-7}$ & $+1.6{\times}10^{-5}$ & $0.00139$ & $0.0067$ \\
+    & $10\%$ Holdout & T & $0.02953$ & $0.02234$ & $\mathbf{-24.4\%}$ & $0.01512$ & $+2.6{\times}10^{-3}$ & $+2.5{\times}10^{-3}$ & $0.01352$ & $0.0758$ \\
+    & $10\%$ Holdout & S & $0.00336$ & $0.00266$ & $\mathbf{-20.8\%}$ & $0.00171$ & $+3.0{\times}10^{-4}$ & $+2.7{\times}10^{-4}$ & $0.00150$ & $0.0068$ \\
+    \midrule
+    BoB ($25^3$) & Core ($w{=}0$) & T & $0.03343$ & $0.03297$ & $-1.4\%$ & $0.01888$ & $+1.7{\times}10^{-5}$ & $+1.2{\times}10^{-3}$ & $0.00676$ & $0.1555$ \\
+    & Core ($w{=}0$) & S & $0.02901$ & $0.02882$ & $-0.7\%$ & $0.00784$ & $-1.9{\times}10^{-7}$ & $-1.5{\times}10^{-4}$ & $0.00376$ & $0.0329$ \\
+    \midrule
+    BoB ($35^3$) & Core ($w{=}0$) & T & $0.01923$ & $0.01897$ & $-1.4\%$ & $0.00952$ & $+8.4{\times}10^{-6}$ & $+1.1{\times}10^{-3}$ & $0.00697$ & $0.1558$ \\
+    & Core ($w{=}0$) & S & $0.01627$ & $0.01603$ & $-1.5\%$ & $0.00426$ & $-3.8{\times}10^{-7}$ & $-1.8{\times}10^{-4}$ & $0.00417$ & $0.0335$ \\
+    & $10\%$ Holdout & T & $0.02094$ & $0.02027$ & $-3.2\%$ & $0.01043$ & $+8.5{\times}10^{-5}$ & $+1.3{\times}10^{-3}$ & $0.00699$ & $0.1558$ \\
+    & $10\%$ Holdout & S & $0.01777$ & $0.01744$ & $-1.8\%$ & $0.00463$ & $+2.4{\times}10^{-4}$ & $+3.2{\times}10^{-5}$ & $0.00397$ & $0.0332$ \\
+    & Core ($w{=}100$) & T & $0.01959$ & $0.01915$ & $-2.2\%$ & $0.01059$ & $-2.6{\times}10^{-3}$ & $-1.4{\times}10^{-3}$ & $0.00697$ & $0.1558$ \\
+    & Core ($w{=}100$) & S & $0.01631$ & $0.01606$ & $-1.5\%$ & $0.00438$ & $+2.7{\times}10^{-4}$ & $+8.6{\times}10^{-5}$ & $0.00418$ & $0.0335$ \\
+    \midrule
+    Gulf Str. & Core ($w{=}0$) & T & $0.21180$ & $0.21016$ & $-0.8\%$ & $0.06526$ & $-7.8{\times}10^{-5}$ & $+4.9{\times}10^{-4}$ & $0.02934$ & $0.1754$ \\
+    ($40^3$) & Core ($w{=}0$) & S & $0.05264$ & $0.05244$ & $-0.4\%$ & $0.01521$ & $-2.2{\times}10^{-5}$ & $-9.6{\times}10^{-6}$ & $0.00622$ & $0.0344$ \\
+    & $10\%$ Holdout & T & $0.21634$ & $0.21435$ & $-0.9\%$ & $0.06730$ & $-2.1{\times}10^{-3}$ & $-1.9{\times}10^{-3}$ & $0.02972$ & $0.1755$ \\
+    & $10\%$ Holdout & S & $0.05292$ & $0.05307$ & $+0.3\%$ & $0.01566$ & $-4.1{\times}10^{-4}$ & $-4.7{\times}10^{-4}$ & $0.00619$ & $0.0342$ \\
+    & Core ($w{=}100$) & T & $0.21181$ & $0.21017$ & $-0.8\%$ & $0.06528$ & $-9.6{\times}10^{-4}$ & $-3.9{\times}10^{-4}$ & $0.02934$ & $0.1754$ \\
+    & Core ($w{=}100$) & S & $0.05267$ & $0.05247$ & $-0.4\%$ & $0.01524$ & $-2.6{\times}10^{-4}$ & $-2.6{\times}10^{-4}$ & $0.00620$ & $0.0343$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{supp_story_comparisons.pdf}
+  \caption{\textbf{Visual synthesis of the main experimental stories (Temperature).}
+  \textbf{(a)} Metric hierarchy across domains and holdout: exact cell-average RMSE (vermilion) is always slightly below pointwise RMSE (blue), dropping $24\%$ on Niskine $10\%$ holdout; volume-weighted cell-average RMSE (teal) is $1.4\times$--$3.2\times$ lower still; curvature shift $\dFV$ (amber) is much smaller than intra-cell standard deviation $\sOm$ (purple).
+  \textbf{(b)} Quadrature discrepancy vs.\ exact Green's theorem: 6-pt Dunavant (blues) agrees to $10^{-6}$ RMS ($<2\times 10^{-4}\,\degC$ max), whereas 1-pt-per-triangle (orange/amber) is $\sim 1000\times$ coarser and reaches $0.146\,\degC$ max error on Gulf Stream.}
+  \label{fig:story_bars}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{p1_cell_avg_vs_pointwise_depth.pdf}
+  \caption{\textbf{Depth-resolved comparison of pointwise RMSE, exact cell-average RMSE, curvature shift $\dFV$, and intra-cell standard deviation $\sOm$} for Temperature across Niskine ($25{\times}25{\times}31$), Bay of Bengal ($35^3$), and Gulf Stream ($40^3$). Pointwise and cell-average RMSE track closely at every depth; errors peak in thin upper-ocean thermocline layers while thick deep layers are $1$--$2$ orders of magnitude more accurate (Salinity exhibits the same vertical structure; see Table~\ref{tab:full_results}).}
+  \label{fig:depth_profiles}
+\end{figure}
+
+\subsection{Five Story-Driven Comparisons}
+
+\begin{storybox}{1}{Pointwise RMSE is Slightly Conservative, Not Optimistic (Core \& 10\% Holdout)}
+Across all six domain--variable core baselines in Table~\ref{tab:full_results}, exact cell-average RMSE is \emph{lower} than pointwise RMSE: $-5.1\%$ (T) and $-1.6\%$ (S) on Niskine, $-1.4\%$ (T) and $-1.5\%$ (S) on Bay of Bengal ($35^3$), and $-0.8\%$ (T) and $-0.4\%$ (S) on Gulf Stream ($40^3$). On out-of-sample $10\%$ holdout cells in Niskine, the gap widens sharply: temperature RMSE drops by \textbf{$-24.4\%$} ($0.0295 \to 0.0223\,\degC$, p99 $0.116 \to 0.084\,\degC$) and salinity RMSE drops by \textbf{$-20.8\%$} ($0.00336 \to 0.00266\,\mathrm{PSU}$). Why? When a B-spline slightly overshoots or undershoots at an isolated unseen centroid, integrating over the surrounding prism acts as a physical low-pass filter that cancels local extrema.\\[2pt]
+\textbf{Conclusion:} \emph{Reporting pointwise centroid RMSE does not hide a worse finite-volume error; if anything, it slightly penalizes the continuous MFA representation relative to true cell averages.}
+\end{storybox}
+
+\begin{storybox}{2}{Large Within-Cell Variation ($\sOm$) Does Not Imply Large Cell-Average Shift ($\dFV$)}
+At first glance, the intra-cell standard deviation $\sOm$ is huge relative to reconstruction error---$0.156\,\degC$ RMS ($0.610\,\degC$ max) on Bay of Bengal ($35^3$) and $0.175\,\degC$ RMS ($1.602\,\degC$ max) on Gulf Stream ($40^3$), reaching $2\times$--$8\times$ the RMSE (Figure~\ref{fig:story_bars}a and Figure~\ref{fig:depth_profiles}). Yet the actual shift between centroid value and cell average, $\mathrm{RMS}(\dFV)$, is only $0.0070\,\degC$ on Bay of Bengal ($2.8\times$ below RMSE) and $0.0293\,\degC$ on Gulf Stream ($7.2\times$ below RMSE). As Equations~\eqref{eq:taylor_shift}--\eqref{eq:grad_vs_curv} predict, strong monotonic gradients across a cell generate large $\sOm$ but integrate to zero about the centroid. The illuminating exception is Niskine, where the spline fit itself is so accurate ($0.0131\,\degC$) that the sharp pycnocline curvature shift ($\mathrm{RMS}(\dFV) = 0.0121\,\degC$, visible near $500$--$1000\,\mathrm{m}$ in Figure~\ref{fig:depth_profiles}) reaches the same order as the RMSE.\\[2pt]
+\textbf{Conclusion:} \emph{Non-uniform variation inside Voronoi cells is predominantly linear and therefore benign for cell averages; only sharp second-derivative knees (like Niskine's pycnocline) make $\dFV$ comparable to the approximation error.}
+\end{storybox}
+
+\begin{storybox}{3}{Volume-Weighted RMSE is $1.4\times$--$3.8\times$ Lower Because Error Lives in Thin Upper Layers}
+Comparing unweighted $\RMSEavg$ against volume-weighted $\RMSEvol$ in Table~\ref{tab:full_results} exposes a striking vertical contrast: Bay of Bengal ($35^3$) drops $2.0\times$ for temperature ($0.0190 \to 0.0095\,\degC$) and $3.8\times$ for salinity ($0.0160 \to 0.0043\,\mathrm{PSU}$); Gulf Stream ($40^3$) drops $3.2\times$ for temperature ($0.210 \to 0.065\,\degC$) and $3.5\times$ for salinity ($0.0524 \to 0.0152\,\mathrm{PSU}$). Figure~\ref{fig:depth_profiles} shows why: errors peak in thin near-surface thermocline and freshwater-plume layers (top $50$--$200\,\mathrm{m}$), whereas thick abyssal layers carry the bulk of ocean volume and exhibit $10\times$--$100\times$ smaller error.\\[2pt]
+\textbf{Conclusion:} \emph{Unweighted RMSE is a stringent surface-layer diagnostic, whereas volume-weighted RMSE better reflects domain-integrated heat and salt fidelity; reporting both avoids misinterpreting surface-front errors as bulk-volume errors.}
+\end{storybox}
+
+\begin{storybox}{4}{Exact Green's Theorem Avoids $O(0.1\,\degC)$ Errors of 1-pt-per-Triangle Quadrature}
+Figure~\ref{fig:story_bars}b and Table~\ref{tab:quadrature} show a three-order-of-magnitude gap between the two discrete quadrature rules when measured against exact Green's theorem. Unclipped 6-pt Dunavant matches Green to $1.1\times 10^{-6}$--$4.7\times 10^{-6}\,\degC$ RMS ($<1.9\times 10^{-4}\,\degC$ max), whereas the 1-pt-per-triangle centroid rule errs by $3.8\times 10^{-3}\,\degC$ RMS ($0.038\,\degC$ max) on Bay of Bengal and $6.3\times 10^{-3}\,\degC$ RMS ($0.146\,\degC$ max) on Gulf Stream---comparable to the entire reconstruction RMSE on Bay of Bengal.
+
+Figures~\ref{fig:quad_why_horiz} and~\ref{fig:quad_why_vert} illustrate the two geometric reasons why the 1-pt-per-triangle rule is $\sim 1{,}000\times$ coarser:
+\begin{itemize}[leftmargin=1.3em,itemsep=1.5pt,topsep=2pt]
+  \item \textbf{Horizontal rim under-sampling (misses $20\%$ of horizontal quadratic curvature):} Each fan triangle widens linearly toward the outer edge of the Voronoi cell, pulling the true area-weighted second moment outward ($\overline{r^2} = \frac{5}{12}R^2$ on a regular hexagon). Because the triangle centroid sits inward at $r_c = R/\sqrt{3} \approx 0.58\,R$ ($r_c^2 = \frac{4}{12}R^2$), the 1-pt rule systematically misses $20\%$ of every horizontal quadratic curvature term on every cell, whereas 6-pt Dunavant places both inner and outer-rim nodes and integrates all 2D polynomials up to total degree $4$ exactly (Figure~\ref{fig:quad_why_horiz}).
+  \item \textbf{Vertical $z$-midpoint blindness (misses $100\%$ of vertical curvature):} Evaluating only at the single mid-depth plane $z_{\mathrm{mid}}$ omits the entire vertical curvature shift $\frac{1}{24}f_{zz}\Delta z^2$ across a curved thermocline layer, whereas knot-split 3-pt Gauss--Legendre in $z$ (and exact \texttt{IntBasisFun}) integrates vertical structure exactly (Figure~\ref{fig:quad_why_vert}a). Consistent with these two bounds, the measured ratio $\mathrm{RMS}(\text{1-pt error})/\mathrm{RMS}(\dFV)$ in our ocean data is $0.22$--$0.31$ on Niskine and Gulf Stream (near the $20\%$ horizontal floor) and rises to $0.56$--$0.81$ in the strongly curved Bay of Bengal thermocline.
+  \item \textbf{Why 6-pt Dunavant reaches $10^{-6}$:} Inside any single knot span a $p=2$ spline has total horizontal degree $4$, so 6-pt Dunavant has \emph{zero} error there; its only residual comes from the small $C^2$ second-derivative jump when a smooth $C^1$ horizontal knot line crosses an unclipped triangle ($O(h^4) \sim 10^{-6}$, Figure~\ref{fig:quad_why_vert}b).
+\end{itemize}
+\textbf{Conclusion:} \emph{Green's theorem on knot-split edges should be the default cell-averaging operator: it is exact to $10^{-12}$, requires no 2D triangulation, reuses horizontal weights across all layers, and runs in under $2\,\mathrm{s}$ even on $1.18$~million cells.}
+\end{storybox}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.98\linewidth]{supp_quad_why_horiz.pdf}
+  \caption{\textbf{Horizontal mechanism behind the $1{,}000\times$ quadrature gap.}
+  \textbf{(a)} A smooth curved field $f(r) = 1 - r^2$ on a regular Voronoi hexagon: the six 1-pt-per-triangle centroids (orange diamonds) all lie on a single interior ring ($r_c = 0.58\,R$) that under-samples the steep outer rim, whereas the 36 degree-4 Dunavant nodes (blue dots) bracket both center and perimeter.
+  \textbf{(b)} Because sub-triangle width grows linearly with radius ($\propto r$, shaded amber), exact area-weighted integration gives $\overline{f} = 1 - \frac{5}{12} = 0.583$ (matched identically by 6-pt Dunavant), whereas 1-pt-per-triangle returns $1 - \frac{4}{12} = 0.667$---systematically missing $20\%$ of horizontal quadratic curvature.}
+  \label{fig:quad_why_horiz}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.98\linewidth]{supp_quad_why_vert_and_knots.pdf}
+  \caption{\textbf{Vertical mechanism and knot-crossing contrast.}
+  \textbf{(a)} Across a curved ocean thermocline layer $[z_{\mathrm{bot}}, z_{\mathrm{top}}]$, evaluating only at $z_{\mathrm{mid}}$ misses $100\%$ of the vertical curvature shift ($\frac{1}{24}f_{zz}\Delta z^2$, shaded orange), while knot-split 3-pt Gauss--Legendre planes (blue dots) integrate vertical variation exactly even across an interior vertical knot $\zeta_t$.
+  \textbf{(b)} Across an unclipped horizontal knot $\xi_r$, a quadratic B-spline is $C^1$-smooth (value and slope match; only $f''$ jumps), so a degree-4 polynomial (Dunavant's exact space, dashed blue) hugs the spline tightly, leaving only a tiny $O(h^4) \sim 10^{-6}$ residual---whereas degree-1 (1-pt/triangle, dotted orange) misses the entire quadratic arch.}
+  \label{fig:quad_why_vert}
+\end{figure}
+
+\begin{storybox}{5}{Pointwise Fitting Induces a Curvature Bias That Soft Conservation Eliminates}
+Comparing $\mathrm{Bias}^{\mathrm{pt}}$ and $\mathrm{Bias}^{\mathrm{avg}}$ in Table~\ref{tab:full_results} uncovers a subtle finite-volume signature. On Bay of Bengal ($35^3$, $w=0$), unconstrained least squares drives pointwise bias essentially to zero ($+8.4\times 10^{-6}\,\degC$), yet the exact cell-average bias is $137\times$ larger ($+1.15\times 10^{-3}\,\degC$ unweighted; $+5.07\times 10^{-3}\,\degC$ volume-weighted). This occurs because the concave upper thermocline has a systematically signed second derivative across the basin, so matching centroids exactly leaves a net positive integral offset. Enabling soft-constrained volume conservation ($w=100$, $4{\times}4$ tiles) reduces this global volume-weighted integral error \textbf{$383\times$} on Bay of Bengal ($+5.07\times 10^{-3} \to +1.32\times 10^{-5}\,\degC$) and \textbf{$347\times$} on Gulf Stream ($+1.34\times 10^{-3} \to +3.86\times 10^{-6}\,\degC$), while changing $\RMSEavg$ by $<1\%$ ($0.01897 \to 0.01915\,\degC$ on BoB; $0.21016 \to 0.21017\,\degC$ on Gulf Stream). Notice in Table~\ref{tab:full_results} that $w=100$ achieves integral balance precisely by shifting $\mathrm{Bias}^{\mathrm{pt}}$ slightly negative ($-2.6\times 10^{-3}\,\degC$ on BoB) to offset the positive curvature shift.\\[2pt]
+\textbf{Conclusion:} \emph{For global and regional tracer budgets, soft conservation already neutralizes the curvature-induced integral bias at virtually zero RMSE cost. A full cell-average (histopolation) MFA objective (Phase 2) is therefore not required to rescue accuracy on Bay of Bengal or Gulf Stream, though it remains an appealing targeted enhancement for sharply curved pycnoclines such as Niskine where $\dFV \approx \mathrm{RMSE}$.}
+\end{storybox}
+
+% ============================================================================
+\clearpage
+\section{Full Forward Paper Reproduction with Cell-Average Metrics}
+\label{sec:paper_repro}
+% ============================================================================
+
+To verify whether every forward scalar remapping study in the main manuscript (\texttt{paper\_v2.tex}) holds under finite-volume cell-average evaluation, we re-ran all seven forward experimental suites ($116$ unique forward runs, excluding reverse/round-trip fits) with exact Green's-theorem prism integration enabled (\texttt{-{}-cell\_average\_metrics 1}). All runs were written to new companion CSVs (\texttt{paper/experiments/cell\_avg\_repro\_*.csv}) without modifying any original data, tables, or figures in the main manuscript.
+
+To allow direct one-to-one cross-referencing with the main manuscript while remaining distinct from Supplement Tables~1--3 and Figures~1--6 above, every table and figure in this section is prefixed \textbf{Paper Table} or \textbf{Paper Figure} and carries its exact numbering from \texttt{paper\_v2.tex}.
+
+% Switch float labels to "Paper Table N" / "Paper Figure N" with unique hyperref anchors
+\renewcommand{\tablename}{Paper Table}
+\renewcommand{\figurename}{Paper Figure}
+\renewcommand{\theHtable}{paper.\arabic{table}}
+\renewcommand{\theHfigure}{paper.\arabic{figure}}
+
+\subsection{Reproducibility Verification and Summary of Deviations}
+\label{sec:repro_audit}
+
+\begin{calloutbox}{Reproducibility Audit \& Unifying Finding Across All 116 Forward Runs}
+\textbf{Bit-level reproducibility:} Across all $382$ pointwise RMSE pairs audited against the original paper CSVs (convergence, multi-seed holdout, spline degree, regularization, vertical knots, and soft conservation), every single run reproduced the original pointwise RMSE to double-precision machine epsilon ($\max |\Delta| = 6.66\times 10^{-16}$, $\max |\Delta|/\mathrm{RMSE} = 3.79\times 10^{-15}$). Exact partition of unity held to $\le 2.51\times 10^{-12}$ across all lattices and spline degrees $p=1$--$4$.
+
+\medskip
+\textbf{Consistency vs.\ deviations from Phase~1:} Across \emph{every well-regularized, well-supported configuration} in all seven studies, the Phase~1 pattern holds without exception: $\RMSEavg \le \RMSEpt$, volume-weighted $\RMSEvol$ is $1.4\times$--$3.8\times$ smaller still, and every paper conclusion (optimal $p=2$, $c_{\mathrm{target}}=1$, adaptive vertical knots, anisotropy rankings, and $w \in [10,100]$ conservation) is unchanged or strengthened.
+
+\smallskip
+\textbf{Every deviation where $\RMSEavg \gg \RMSEpt$ shares one root cause---inter-centroid ringing/instability that pointwise centroid RMSE is blind to:}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1.5pt,topsep=2pt]
+  \item \textbf{Unregularized coastal/bathymetric blowups ($c_{\mathrm{target}}=0$, $p=1^*$):} On BoB $35^3$ ($c_{\mathrm{target}}=0$), in-sample pointwise RMSE looks artificially low ($0.0185\,\degC$) while exact cell-average RMSE explodes $1.9\times 10^6\times$ to $35{,}078\,\degC$ ($46{,}442\,\degC$ on holdout). Unregularized $p=1^*$ also jumps $+39.5\%$ (BoB $35^3$ holdout T) and $+169\%$ (BoB $25^3$ core T).
+  \item \textbf{Under-sampled horizontal lattices (Niskine $35^3$):} At $c_{\mathrm{target}}=1$, pointwise RMSE looks tiny ($0.0075\,\degC$) while cell-average RMSE jumps $45\times$ to $0.3405\,\degC$. Even at $c_{\mathrm{target}}=2$---where target range drops to $2.67$--$11.40\,\degC$---cell-average RMSE remains $+147\%$ above pointwise ($0.0190\,\degC$, worse than the well-supported $25{\times}25{\times}31$ lattice at $0.0131\,\degC$), exposing residual inter-centroid ringing.
+  \item \textbf{Hidden abyssal vertical ringing under uniform knots (BoB $35^3$, $2{,}200$--$3{,}100\,\mathrm{m}$):} Because uniform vertical knots ($112\,\mathrm{m}$ spacing) are \emph{finer} than thick deep MPAS layers ($\sim 150$--$200\,\mathrm{m}$), uniform knots ring vertically between deep centroids---invisible to pointwise RMSE ($0.0027\,\degC$ T, $0.00008\,\mathrm{PSU}$ S at level~61), yet spiking $12.6\times$ (T: $0.0338\,\degC$) and $315\times$ (S: $0.0252\,\mathrm{PSU}$) in exact cell-average RMSE. Adaptive knots eliminate both surface under-resolution and abyssal over-parameterization.
+  \item \textbf{Soft conservation penalty asymmetry:} On BoB $35^3$ ($w=100$), cell-average RMSE rises only half as much as pointwise RMSE ($+0.93\%$ vs.\ $+1.84\%$), though volume-weighted RMSE rises $+11.3\%$ as the global integral shift spreads across thick deep layers. On narrow-range Niskine salinity at extreme $w=1000$, cell-average RMSE amplifies more sharply ($+56.1\%$ vs.\ $+45.7\%$ pt; $+112\%$ vol-weighted).
+\end{enumerate}
+\end{calloutbox}
+
+% ----------------------------------------------------------------------------
+\clearpage
+\subsection{Forward Control-Lattice Convergence (Paper Tables~2--3, Paper Figure~5)}
+
+Paper Tables~\ref{tab:paper2} and~\ref{tab:paper3} and Paper Figure~\ref{fig:paper5} augment the Bay of Bengal, Gulf Stream, and Niskine convergence studies with exact cell-average RMSE and volume-weighted cell-average RMSE. Across all $17$ lattices ($34$ domain--variable pairs), $\RMSEavg < \RMSEpt$ monotonically ($-0.05\%$ to $-5.12\%$), and every isotropic and directional ranking matches the main manuscript.
+
+\setcounter{table}{1}
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \caption{\textbf{(Matches Manuscript Table~2)} Bay of Bengal forward control-lattice convergence ($p=2$, $c_{\mathrm{target}}=1$, $328{,}264$ core MPAS cells) comparing pointwise RMSE, exact Green's-theorem cell-average RMSE, and volume-weighted cell-average RMSE.}
+  \label{tab:paper2}
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{4.0pt}
+  \begin{tabular}{@{} l r r r r r r r r r @{}}
+    \toprule
+    & & \multicolumn{4}{c}{\textbf{Temperature ($\degC$)}} & \multicolumn{4}{c}{\textbf{Salinity (PSU)}} \\
+    \cmidrule(lr){3-6} \cmidrule(lr){7-10}
+    \textbf{Controls} & \textbf{Sites} & $\RMSEpt$ & $\RMSEavg$ & $\Delta$ & $\RMSEvol$ & $\RMSEpt$ & $\RMSEavg$ & $\Delta$ & $\RMSEvol$ \\
+    \midrule
+    $7^3$ & $343$ & $0.56034$ & $0.55939$ & $-0.17\%$ & $0.36967$ & $0.14150$ & $0.14143$ & $-0.05\%$ & $0.05248$ \\
+    $11^3$ & $1{,}331$ & $0.21148$ & $0.21093$ & $-0.26\%$ & $0.12456$ & $0.08099$ & $0.08094$ & $-0.06\%$ & $0.02377$ \\
+    $17^3$ & $4{,}913$ & $0.07284$ & $0.07236$ & $-0.67\%$ & $0.04728$ & $0.04917$ & $0.04912$ & $-0.11\%$ & $0.01407$ \\
+    $25^3$ & $15{,}625$ & $0.03343$ & $0.03297$ & $-1.37\%$ & $0.01888$ & $0.02901$ & $0.02882$ & $-0.67\%$ & $0.00784$ \\
+    $35^3$ & $42{,}875$ & $0.01923$ & $0.01897$ & $-1.37\%$ & $0.00952$ & $0.01627$ & $0.01603$ & $-1.50\%$ & $0.00426$ \\
+    $45^3$ & $91{,}125$ & $0.01352$ & $0.01338$ & $-1.02\%$ & $0.00711$ & $0.00994$ & $0.00979$ & $-1.48\%$ & $0.00257$ \\
+    \midrule
+    $25{\times}25{\times}17$ & $10{,}625$ & $0.05406$ & $0.05343$ & $-1.15\%$ & $0.04196$ & $0.03433$ & $0.03418$ & $-0.42\%$ & $0.00948$ \\
+    $17{\times}17{\times}25$ & $7{,}225$ & $0.05950$ & $0.05921$ & $-0.49\%$ & $0.02880$ & $0.04610$ & $0.04603$ & $-0.16\%$ & $0.01314$ \\
+    $25{\times}25{\times}35$ & $21{,}875$ & $0.03037$ & $0.03003$ & $-1.12\%$ & $0.01366$ & $0.02620$ & $0.02600$ & $-0.76\%$ & $0.00717$ \\
+    $35{\times}35{\times}25$ & $30{,}625$ & $0.02391$ & $0.02349$ & $-1.76\%$ & $0.01616$ & $0.02061$ & $0.02040$ & $-1.03\%$ & $0.00535$ \\
+    $45{\times}45{\times}25$ & $50{,}625$ & $0.02083$ & $0.02044$ & $-1.90\%$ & $0.01541$ & $0.01770$ & $0.01753$ & $-0.97\%$ & $0.00449$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{table}{2}
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \caption{\textbf{(Matches Manuscript Table~3 + Niskine text baselines)} Full 3D Gulf Stream ($1{,}178{,}163$ core cells) and Niskine ($60{,}023$ core cells) forward convergence ($p=2$, $c_{\mathrm{target}}=1$) with exact cell-average RMSE and NRMSE.}
+  \label{tab:paper3}
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{3.6pt}
+  \begin{tabular}{@{} l l r r r r r r r r @{}}
+    \toprule
+    & & & \multicolumn{4}{c}{\textbf{Temperature}} & \multicolumn{3}{c}{\textbf{Salinity}} \\
+    \cmidrule(lr){4-7} \cmidrule(lr){8-10}
+    \textbf{Domain} & \textbf{Controls} & \textbf{Sites} & $\RMSEpt$ & $\RMSEavg$ ($\Delta$) & \textbf{Avg NRMSE} & $\RMSEvol$ & $\RMSEpt$ & $\RMSEavg$ ($\Delta$) & $\RMSEvol$ \\
+    \midrule
+    Gulf Str. & $20{\times}20{\times}40$ & $16{,}000$ & $0.48679$ & $0.48604$ ($-0.15\%$) & $1.952\%$ & $0.18172$ & $0.10227$ & $0.10216$ ($-0.11\%$) & $0.03207$ \\
+    Gulf Str. & $30{\times}30{\times}40$ & $36{,}000$ & $0.30393$ & $0.30244$ ($-0.49\%$) & $1.215\%$ & $0.10012$ & $0.07120$ & $0.07099$ ($-0.29\%$) & $0.02099$ \\
+    Gulf Str. & $40{\times}40{\times}40$ & $64{,}000$ & $0.21180$ & $0.21016$ ($-0.77\%$) & $0.844\%$ & $0.06526$ & $0.05264$ & $0.05244$ ($-0.38\%$) & $0.01521$ \\
+    Gulf Str. & $60{\times}40{\times}40$ & $96{,}000$ & $0.18253$ & $0.18087$ ($-0.91\%$) & $0.726\%$ & $0.05685$ & $0.04539$ & $0.04518$ ($-0.46\%$) & $0.01333$ \\
+    \midrule
+    Niskine & $25{\times}25{\times}25$ & $15{,}625$ & $0.01630$ & $0.01569$ ($-3.73\%$) & $0.193\%$ & $0.01185$ & $0.00244$ & $0.00240$ ($-1.55\%$) & $0.00182$ \\
+    Niskine & $25{\times}25{\times}31$ & $19{,}375$ & $0.01380$ & $0.01310$ ($-5.12\%$) & $0.161\%$ & $0.00954$ & $0.00183$ & $0.00180$ ($-1.63\%$) & $0.00128$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{figure}{4}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.96\linewidth]{supp_paper_fig5_bob_conv.pdf}
+  \caption{\textbf{(Matches Manuscript Figure~5)} Bay of Bengal isotropic forward-lattice convergence ($p=2$, $c_{\mathrm{target}}=1$): pointwise (solid) vs.\ exact cell-average (dashed) range-normalized RMSE, 99th-percentile error, and maximum absolute error, plus volume-weighted cell-average NRMSE (dotted, left panel). Pointwise and unweighted cell-average curves nearly coincide while volume-weighted error lies $1.5\times$--$3.9\times$ lower across every lattice.}
+  \label{fig:paper5}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\clearpage
+\subsection{10\% Whole-Column Holdout Validation (Paper Table~4, Paper Figure~6)}
+
+Paper Table~\ref{tab:paper4} and Paper Figure~\ref{fig:paper6} report the multi-seed $10\%$ column-holdout suite (forward models only; reverse/round-trip fits are deferred). Every single domain--lattice--variable mean exhibits lower holdout NRMSE under exact cell-average integration than under pointwise evaluation. Most notably, on Niskine $25{\times}25{\times}31$ (3-seed mean), holdout NRMSE drops by $-23.7\%$ for temperature ($0.355\% \to 0.271\%$) and $-22.2\%$ for salinity ($0.729\% \to 0.567\%$), causing $25{\times}25{\times}31$ to outperform $17{\times}17{\times}25$ out of sample ($0.271\%$ vs.\ $0.273\%$) whereas pointwise RMSE had slightly favored $17{\times}17{\times}25$.
+
+\setcounter{table}{3}
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \caption{\textbf{(Matches Manuscript Table~4, forward holdout only)} In-sample training NRMSE and multi-seed $10\%$ column-holdout NRMSE (mean over seeds 42--44; seed~42 for Gulf Stream $60{\times}40{\times}40$; $p=2$, $c_{\mathrm{target}}=1$), comparing pointwise vs.\ exact cell-average evaluation. Round-trip columns are deferred.}
+  \label{tab:paper4}
+  \renewcommand{\arraystretch}{1.13}
+  \setlength{\tabcolsep}{3.6pt}
+  \begin{tabular}{@{} l l r r r r r r r r @{}}
+    \toprule
+    & & \multicolumn{4}{c}{\textbf{Temperature NRMSE (\%)}} & \multicolumn{4}{c}{\textbf{Salinity NRMSE (\%)}} \\
+    \cmidrule(lr){3-6} \cmidrule(lr){7-10}
+    \textbf{Domain} & \textbf{Controls} & \textbf{Tr.\ pt} & \textbf{Tr.\ avg} & \textbf{Ho.\ pt} & \textbf{Ho.\ avg ($\Delta$)} & \textbf{Tr.\ pt} & \textbf{Tr.\ avg} & \textbf{Ho.\ pt} & \textbf{Ho.\ avg ($\Delta$)} \\
+    \midrule
+    Niskine & $17{\times}17{\times}25$ & $0.261$ & $0.239$ & $0.320$ & $0.273$ ($-14.5\%$) & $0.679$ & $0.644$ & $0.819$ & $0.739$ ($-9.7\%$) \\
+    Niskine & $25{\times}25{\times}31$ & $0.164$ & $0.163$ & $0.355$ & $\mathbf{0.271}$ ($\mathbf{-23.7\%}$) & $0.380$ & $0.387$ & $0.729$ & $\mathbf{0.567}$ ($\mathbf{-22.2\%}$) \\
+    \midrule
+    Bay of Bengal & $17^3$ & $0.268$ & $0.266$ & $0.270$ & $0.268$ ($-0.9\%$) & $0.731$ & $0.730$ & $0.749$ & $0.747$ ($-0.2\%$) \\
+    Bay of Bengal & $25^3$ & $0.122$ & $0.121$ & $0.132$ & $0.130$ ($-1.7\%$) & $0.429$ & $0.426$ & $0.469$ & $0.464$ ($-0.9\%$) \\
+    Bay of Bengal & $35^3$ & $0.070$ & $0.069$ & $0.083$ & $0.081$ ($-2.7\%$) & $0.240$ & $0.236$ & $0.283$ & $0.278$ ($-2.0\%$) \\
+    \midrule
+    Gulf Stream & $20{\times}20{\times}40$ & $1.955$ & $1.952$ & $2.007$ & $2.006$ ($-0.0\%$) & $1.525$ & $1.524$ & $1.779$ & $1.778$ ($-0.0\%$) \\
+    Gulf Stream & $40^3$ & $0.850$ & $0.844$ & $0.903$ & $0.896$ ($-0.9\%$) & $0.785$ & $0.782$ & $0.944$ & $0.940$ ($-0.4\%$) \\
+    Gulf Stream & $60{\times}40{\times}40$ & $0.732$ & $0.726$ & $0.806$ & $0.790$ ($-2.0\%$) & $0.677$ & $0.674$ & $0.832$ & $0.824$ ($-0.9\%$) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{figure}{5}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{supp_paper_fig6_holdout.pdf}
+  \caption{\textbf{(Matches Manuscript Figure~6)} In-sample training and $10\%$ column-holdout NRMSE (mean and min--max over 3 seeds; $p=2$, $c_{\mathrm{target}}=1$) comparing pointwise vs.\ exact cell-average evaluation across all three domains.}
+  \label{fig:paper6}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\clearpage
+\subsection{Spline Degree Sensitivity (\texorpdfstring{$p=1$--$4$}{p=1-4}; Paper Table~5, Paper Figure~9)}
+
+Paper Table~\ref{tab:paper5} and Paper Figure~\ref{fig:paper9} confirm that regularized quadratic splines ($p=2$, $c_{\mathrm{target}}=1$) remain the clear accuracy--cost optimum under finite-volume cell-average metrics. Unregularized fits deviate sharply from the Phase~1 pattern: BoB $25^3$ ($p=2$, $c_{\mathrm{target}}=0$) explodes from $0.0413\,\degC$ pointwise to $10.41\,\degC$ cell-average on holdout ($252\times$), and even piecewise-linear $p=1^*$ jumps $+39.5\%$ (T) and $+13.4\%$ (S) on BoB $35^3$ holdout ($+169\%$ on BoB $25^3$ core T) due to unregularized coastal boundary excursions. Across all regularized degrees ($p=2,3,4$), Green's theorem maintains partition of unity to $7.4\times 10^{-13}$ (BoB) and $2.5\times 10^{-12}$ (Gulf Stream), and 6-pt Dunavant agrees even more tightly at $p=3$ ($2.4\times 10^{-8}$) and $p=4$ ($1.4\times 10^{-9}$) because higher spline continuity ($C^2, C^3$) reduces derivative jumps across unclipped knot lines.
+
+\setcounter{table}{4}
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \caption{\textbf{(Matches Manuscript Table~5)} Spline degree comparison ($10\%$ column holdout, seed~42; $1^*$ denotes unregularized $p=1$). Bold rows mark the recommended $p=2$, $c_{\mathrm{target}}=1$ baseline.}
+  \label{tab:paper5}
+  \renewcommand{\arraystretch}{1.13}
+  \setlength{\tabcolsep}{3.8pt}
+  \begin{tabular}{@{} l r r r r r r r r @{}}
+    \toprule
+    & & & \multicolumn{3}{c}{\textbf{Temp Holdout ($\degC$)}} & \multicolumn{3}{c}{\textbf{Sal Holdout (PSU)}} \\
+    \cmidrule(lr){4-6} \cmidrule(lr){7-9}
+    \textbf{Domain / Lattice} & $p$ & $c_{\mathrm{tgt}}$ & $\RMSEpt$ & $\RMSEavg$ ($\Delta$) & $\RMSEvol$ & $\RMSEpt$ & $\RMSEavg$ ($\Delta$) & $\RMSEvol$ \\
+    \midrule
+    BoB $25^3$ & $1^*$ & $0$ & $0.04917$ & $0.04575$ ($-7.0\%$) & $0.02844$ & $0.03775$ & $0.03620$ ($-4.1\%$) & $0.01797$ \\
+    BoB $25^3$ & $2$ & $0$ & $0.04126$ & $\mathbf{10.415}$ ($+25{,}143\%$) & $19.303$ & $0.04098$ & $\mathbf{0.57190}$ ($+1{,}296\%$) & $1.05608$ \\
+    BoB $25^3$ & \textbf{2} & \textbf{1} & \textbf{0.03441} & \textbf{0.03391} ($\mathbf{-1.5\%}$) & \textbf{0.01922} & \textbf{0.03001} & \textbf{0.02966} ($\mathbf{-1.2\%}$) & \textbf{0.00812} \\
+    BoB $25^3$ & $3$ & $1$ & $0.03292$ & $0.03267$ ($-0.8\%$) & $0.01587$ & $0.02782$ & $0.02755$ ($-1.0\%$) & $0.00761$ \\
+    BoB $25^3$ & $4$ & $1$ & $0.03358$ & $0.03343$ ($-0.5\%$) & $0.01885$ & $0.02828$ & $0.02807$ ($-0.8\%$) & $0.00774$ \\
+    \midrule
+    BoB $35^3$ & $1^*$ & $0$ & $0.03599$ & $\mathbf{0.05022}$ ($\mathbf{+39.5\%}$) & $0.05284$ & $0.03447$ & $\mathbf{0.03909}$ ($\mathbf{+13.4\%}$) & $0.04398$ \\
+    BoB $35^3$ & \textbf{2} & \textbf{1} & \textbf{0.02094} & \textbf{0.02027} ($\mathbf{-3.2\%}$) & \textbf{0.01043} & \textbf{0.01777} & \textbf{0.01744} ($\mathbf{-1.8\%}$) & \textbf{0.00463} \\
+    BoB $35^3$ & $3$ & $1$ & $0.02134$ & $0.02073$ ($-2.8\%$) & $0.01058$ & $0.01742$ & $0.01714$ ($-1.6\%$) & $0.00454$ \\
+    \midrule
+    Gulf Str.\ $40^3$ & $1^*$ & $0$ & $0.23080$ & $0.22962$ ($-0.5\%$) & $0.08453$ & $0.06189$ & $\mathbf{0.06672}$ ($\mathbf{+7.8\%}$) & $0.03228$ \\
+    Gulf Str.\ $40^3$ & \textbf{2} & \textbf{1} & \textbf{0.21634} & \textbf{0.21435} ($\mathbf{-0.9\%}$) & \textbf{0.06730} & \textbf{0.05292} & \textbf{0.05307} ($\mathbf{+0.3\%}$) & \textbf{0.01566} \\
+    Gulf Str.\ $40^3$ & $3$ & $1$ & $0.22442$ & $0.22152$ ($-1.3\%$) & $0.06824$ & $0.05504$ & $0.05472$ ($-0.6\%$) & $0.01600$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{figure}{8}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{supp_paper_fig9_degree.pdf}
+  \caption{\textbf{(Matches Manuscript Figure~9)} Spline degree comparison ($1^*$ denotes unregularized $p=1$): $10\%$ holdout NRMSE comparing pointwise vs.\ exact cell-average metrics across Bay of Bengal $25^3$, Bay of Bengal $35^3$, and Gulf Stream $40^3$. Unregularized $p=1^*$ degrades under cell-average evaluation on BoB $35^3$ ($+40\%$ T, $+13\%$ S) and Gulf Stream ($+8\%$ S), while $p=2$ ($c_{\mathrm{target}}=1$) stays optimal.}
+  \label{fig:paper9}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\clearpage
+\subsection{Regularization Ablation (Paper Table~6, Paper Figure~10)}
+
+Paper Table~\ref{tab:paper6} and Paper Figure~\ref{fig:paper10} reveal the most dramatic benefit of exact cell-average diagnostics: \emph{catching hidden inter-centroid instabilities without requiring a target mesh or holdout split}. When regularization is disabled on BoB $35^3$, in-sample pointwise training RMSE looks better than regularized ($0.0184\,\degC$), yet exact cell-average training RMSE explodes to $35{,}258\,\degC$ ($46{,}442\,\degC$ on holdout). Similarly, on under-sampled Niskine $35^3$, cell-average RMSE not only catches the $c_{\mathrm{target}}=1$ blowup ($45\times$ above pointwise) but also shows that $c_{\mathrm{target}}=2$ still retains $+147\%$ inter-centroid ringing ($0.0190\,\degC$, worse than the well-supported $25{\times}25{\times}31$ lattice at $0.0131\,\degC$). Once properly regularized on well-supported BoB $35^3$, $c_{\mathrm{target}}=1.0$ still minimizes holdout cell-average RMSE for both tracers.
+
+\setcounter{table}{5}
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \caption{\textbf{(Matches Manuscript Table~6)} Regularization ablation ($p=2$) on Bay of Bengal $35^3$ ($10\%$ holdout) and Niskine $35^3$ (full core fit). Exact cell-average RMSE exposes inter-centroid blowups that in-sample pointwise RMSE masks.}
+  \label{tab:paper6}
+  \renewcommand{\arraystretch}{1.13}
+  \setlength{\tabcolsep}{4.0pt}
+  \begin{tabular}{@{} l r r r r r r r @{}}
+    \toprule
+    & & \multicolumn{2}{c}{\textbf{Train / Core T ($\degC$)}} & \multicolumn{2}{c}{\textbf{Holdout T ($\degC$)}} & \multicolumn{2}{c}{\textbf{Holdout / Core S (PSU)}} \\
+    \cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8}
+    \textbf{Case} & $c_{\mathrm{tgt}}$ & $\RMSEpt$ & $\RMSEavg$ & $\RMSEpt$ & $\RMSEavg$ & $\RMSEpt$ & $\RMSEavg$ \\
+    \midrule
+    BoB $35^3$ (h10) & $0$ (off) & $0.01842$ & $\mathbf{35{,}258}$ & $1.18211$ & $\mathbf{46{,}442}$ & $0.02488$ & $\mathbf{1{,}198.4}$ \\
+    BoB $35^3$ (h10) & $0.1$ & $0.01884$ & $0.01862$ & $0.02191$ & $0.02122$ & $0.01814$ & $0.01766$ \\
+    BoB $35^3$ (h10) & \textbf{1.0} & \textbf{0.01927} & \textbf{0.01904} & \textbf{0.02094} & \textbf{0.02027} & \textbf{0.01777} & \textbf{0.01744} \\
+    BoB $35^3$ (h10) & $5.0$ & $0.02122$ & $0.02103$ & $0.02268$ & $0.02202$ & $0.01815$ & $0.01782$ \\
+    BoB $35^3$ (h10) & $10.0$ & $0.02571$ & $0.02564$ & $0.02789$ & $0.02751$ & $0.02056$ & $0.02021$ \\
+    \midrule
+    Niskine $35^3$ (core) & $1.0$ & $0.00751$ & $\mathbf{0.34050}$ & --- & --- & $0.00115$ & $\mathbf{0.05010}$ \\
+    Niskine $35^3$ (core) & $2.0$ & $0.00771$ & $\mathbf{0.01901}$ & --- & --- & $0.00117$ & $\mathbf{0.00266}$ \\
+    Niskine $35^3$ (core) & $5.0$ & $0.02396$ & $0.02719$ & --- & --- & $0.00384$ & $0.00416$ \\
+    Niskine $35^3$ (core) & $10.0$ & $0.04885$ & $0.05087$ & --- & --- & $0.00759$ & $0.00778$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{figure}{9}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{supp_paper_fig10_reg.pdf}
+  \caption{\textbf{(Matches Manuscript Figure~10)} Regularization ablation ($p=2$) comparing pointwise (solid) vs.\ exact cell-average (dashed) RMSE on \textbf{(a)} Bay of Bengal $25^3$ and $35^3$ ($10\%$ holdout) and \textbf{(b)} under-sampled Niskine $35^3$ (core). Exact prism integration catches catastrophic inter-centroid blowups at $c_{\mathrm{target}}=0$ and residual ringing on Niskine $35^3$ at $c_{\mathrm{target}}=1,2$.}
+  \label{fig:paper10}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\clearpage
+\subsection{Adaptive vs.\ Uniform Vertical Knots (Paper Table~7, Paper Figure~12)}
+
+Paper Table~\ref{tab:paper7} shows that domain-wide adaptive knot gains are \emph{even slightly larger} under exact cell-average RMSE than under pointwise RMSE ($1.70\times$--$16.0\times$ for T; $2.12\times$--$7.61\times$ for S; and $1.83\times$ vs.\ $1.53\times$ on Niskine $25{\times}25{\times}31$ holdout T). Even more remarkably, the depth-resolved profiles in Paper Figure~\ref{fig:paper12} uncover a hidden abyssal failure mode of uniform vertical knots: between $2{,}200$ and $3{,}100\,\mathrm{m}$ on BoB $35^3$, uniform knot spacing ($\sim 112\,\mathrm{m}$) becomes \emph{finer} than the thick abyssal MPAS layers ($\sim 150$--$200\,\mathrm{m}$), causing severe vertical ringing between centroids that is invisible to pointwise RMSE ($0.0027\,\degC$ T, $0.00008\,\mathrm{PSU}$ S at level~61) but produces a $12.6\times$ (T: $0.0338\,\degC$) and $315\times$ (S: $0.0252\,\mathrm{PSU}$) spike in exact cell-average RMSE. Paper Figure~\ref{fig:paper12} also includes our new \emph{field-adaptive} vertical knots ($\gamma=0.65$, floor~$0.10$, cap~$0.95$; exact cell-average RMSE only), which weight discrete level gaps by normalized vertical tracer differences: on BoB $35^3$, field-adaptive knots cut halocline RMSE by a further $21$--$27\%$ at levels~1--2 ($-11.9\%$ overall salinity, $-3.8\%$ overall temperature) while preserving freedom from abyssal ringing, whereas levels~5--9 on BoB and the upper $150\,\mathrm{m}$ on Gulf Stream $40^3$ ($-1.1\%$ T) expose a horizontal resolution floor analyzed in Section~\ref{sec:horiz-structures}.
+
+\setcounter{table}{6}
+\begin{table}[!htbp]
+  \centering
+  \scriptsize
+  \caption{\textbf{(Matches Manuscript Table~7)} Adaptive vs.\ uniform vertical knots ($p=2$, $c_{\mathrm{target}}=1$). ``Gain'' is the ratio of uniform to adaptive core RMSE for pointwise (pt) and exact cell-average (avg) metrics.}
+  \label{tab:paper7}
+  \renewcommand{\arraystretch}{1.15}
+  \setlength{\tabcolsep}{3.0pt}
+  \begin{tabular}{@{} l l r r r r c r r c @{}}
+    \toprule
+    & & \multicolumn{5}{c}{\textbf{Temperature RMSE ($\degC$)}} & \multicolumn{3}{c}{\textbf{Salinity Core (PSU)}} \\
+    \cmidrule(lr){3-7} \cmidrule(lr){8-10}
+    \textbf{Domain / Lattice} & \textbf{Knots} & \textbf{Core pt} & \textbf{Core avg} & \textbf{Ho.\ pt} & \textbf{Ho.\ avg} & \textbf{Gain (pt / avg)} & \textbf{Core pt} & \textbf{Core avg} & \textbf{Gain (pt / avg)} \\
+    \midrule
+    Niskine $25{\times}25{\times}17$ & Uniform & $0.07715$ & $0.07685$ & --- & --- & & $0.01040$ & $0.01037$ & \\
+    Niskine $25{\times}25{\times}17$ & \textbf{Adaptive} & \textbf{0.02821} & \textbf{0.02780} & --- & --- & \textbf{2.73$\times$ / 2.76$\times$} & \textbf{0.00492} & \textbf{0.00490} & \textbf{2.11$\times$ / 2.12$\times$} \\
+    Niskine $25{\times}25{\times}31$ & Uniform & $0.03537$ & $0.03499$ & $0.04516$ & $0.04083$ & & $0.00540$ & $0.00537$ & \\
+    Niskine $25{\times}25{\times}31$ & \textbf{Adaptive} & \textbf{0.01380} & \textbf{0.01310} & \textbf{0.02953} & \textbf{0.02234} & \textbf{2.56$\times$ / 2.67$\times$} & \textbf{0.00183} & \textbf{0.00180} & \textbf{2.95$\times$ / 2.99$\times$} \\
+    \midrule
+    BoB $25^3$ & Uniform & $0.52921$ & $0.52744$ & $0.53125$ & $0.52952$ & & $0.16627$ & $0.16599$ & \\
+    BoB $25^3$ & \textbf{Adaptive} & \textbf{0.03343} & \textbf{0.03297} & \textbf{0.03441} & \textbf{0.03391} & \textbf{15.8$\times$ / 16.0$\times$} & \textbf{0.02901} & \textbf{0.02882} & \textbf{5.73$\times$ / 5.76$\times$} \\
+    BoB $35^3$ & Uniform & $0.15796$ & $0.15698$ & $0.15822$ & $0.15737$ & & $0.12215$ & $0.12205$ & \\
+    BoB $35^3$ & \textbf{Adaptive} & \textbf{0.01923} & \textbf{0.01897} & \textbf{0.02094} & \textbf{0.02027} & \textbf{8.21$\times$ / 8.27$\times$} & \textbf{0.01627} & \textbf{0.01603} & \textbf{7.51$\times$ / 7.61$\times$} \\
+    \midrule
+    Gulf Str.\ $40^3$ & Uniform & $0.35749$ & $0.35636$ & $0.35150$ & $0.35033$ & & $0.12707$ & $0.12690$ & \\
+    Gulf Str.\ $40^3$ & \textbf{Adaptive} & \textbf{0.21180} & \textbf{0.21016} & \textbf{0.21634} & \textbf{0.21435} & \textbf{1.69$\times$ / 1.70$\times$} & \textbf{0.05264} & \textbf{0.05244} & \textbf{2.41$\times$ / 2.42$\times$} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{figure}{11}
+\begin{figure}[!htbp]
+  \centering
+  \vspace{-4pt}
+  \includegraphics[width=0.86\linewidth]{supp_paper_fig12_vknots_depth.pdf}
+  \vspace{-4pt}
+  \caption{\textbf{(Matches Manuscript Figure~12; cell-average RMSE only)} Depth-resolved exact cell-average core RMSE comparing uniform (vermilion dashed), level-adaptive (blue solid), and field-adaptive ($\gamma=0.65$, floor~$0.10$, teal solid) vertical knots over the full water column (top row, a--c) and zoomed to the upper $0$--$150\,\mathrm{m}$ (bottom row, d--f). Both adaptive schemes eliminate the $13\times$ (T) / $315\times$ (S) uniform-knot abyssal ringing spike. Field-adaptive knots further cut BoB $35^3$ halocline RMSE by $18\%$ (T) and $21$--$27\%$ (S) at levels~1--2, while BoB levels~5--9 and Gulf Stream $40^3$ remain governed by horizontal surface structures.}
+  \label{fig:paper12}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\clearpage
+\subsection{Soft-Constrained Volume-Integral Conservation (Paper Table~9, Paper Figure~15)}
+
+Paper Table~\ref{tab:paper9} and Paper Figure~\ref{fig:paper15} compare pointwise, unweighted cell-average, and volume-weighted cell-average RMSE changes across the soft-conservation sweep. In the recommended operating range ($w=10$ on Niskine; $w \in [10, 100]$ on Bay of Bengal and Gulf Stream), exact cell-average RMSE changes remain below $1\%$ everywhere ($+0.93\%$ T / $+0.20\%$ S on BoB $35^3$ at $w=100$---half the $+1.84\%$ pointwise T change---and $+0.00\%$ T / $+0.06\%$ S on Gulf Stream $40^3$). Two nuances appear only under cell-average metrics: (i) volume-weighted RMSE on BoB $35^3$ rises $+11.3\%$ ($0.0095 \to 0.0106\,\degC$) because the global mean correction shifts thick deep layers slightly; and (ii) pushing narrow-range Niskine salinity to excessive weight ($w=1000$) amplifies cell-average RMSE even more strongly than pointwise RMSE ($+56.1\%$ vs.\ $+45.7\%$, and $+112.0\%$ volume-weighted), reinforcing the paper's guideline that $w=10$ is universally safe on narrow-range tracers.
+
+\setcounter{table}{8}
+\begin{table}[!htbp]
+  \centering
+  \footnotesize
+  \caption{\textbf{(Matches Manuscript Table~9)} Soft volume-integral conservation tradeoff ($p=2$, $c_{\mathrm{target}}=1$; $4{\times}4$ tiles except bottom two rows at $8{\times}8$ tiles), comparing percentage change relative to $w=0$ for pointwise ($\Delta$pt), exact cell-average ($\Delta$avg), and volume-weighted cell-average ($\Delta$vol) core RMSE.}
+  \label{tab:paper9}
+  \renewcommand{\arraystretch}{1.13}
+  \setlength{\tabcolsep}{3.0pt}
+  \begin{tabular}{@{} l r r r r r r r r r @{}}
+    \toprule
+    & & \multicolumn{4}{c}{\textbf{Temperature}} & \multicolumn{4}{c}{\textbf{Salinity}} \\
+    \cmidrule(lr){3-6} \cmidrule(lr){7-10}
+    \textbf{Domain / Lattice} & $w$ & \textbf{Glob.\ $|\Delta\bar{T}|$} & $\Delta$\textbf{pt} & $\Delta$\textbf{avg} & $\Delta$\textbf{vol} & \textbf{Glob.\ $|\Delta\bar{S}|$} & $\Delta$\textbf{pt} & $\Delta$\textbf{avg} & $\Delta$\textbf{vol} \\
+    \midrule
+    Niskine $25{\times}25{\times}31$ & $0$ & $1.14{\times}10^{-3}$ & --- & --- & --- & $2.42{\times}10^{-5}$ & --- & --- & --- \\
+    Niskine $25{\times}25{\times}31$ & \textbf{10} & $\mathbf{2.44{\times}10^{-5}}$ & \textbf{+0.44\%} & \textbf{+0.91\%} & \textbf{+3.27\%} & $\mathbf{4.80{\times}10^{-7}}$ & \textbf{+0.11\%} & \textbf{+0.14\%} & \textbf{+0.55\%} \\
+    Niskine $25{\times}25{\times}31$ & $100$ & $2.49{\times}10^{-6}$ & $+0.48\%$ & $+1.02\%$ & $+3.47\%$ & $4.13{\times}10^{-8}$ & $+3.30\%$ & $+5.79\%$ & $+9.83\%$ \\
+    Niskine $25{\times}25{\times}31$ & $1000$ & $2.49{\times}10^{-7}$ & $+0.50\%$ & $+0.93\%$ & $+3.51\%$ & $1.08{\times}10^{-9}$ & $+45.7\%$ & $\mathbf{+56.1\%}$ & $\mathbf{+112.0\%}$ \\
+    \midrule
+    BoB $35^3$ ($4{\times}4$) & $0$ & $5.07{\times}10^{-3}$ & --- & --- & --- & $4.33{\times}10^{-4}$ & --- & --- & --- \\
+    BoB $35^3$ ($4{\times}4$) & $10$ & $1.29{\times}10^{-4}$ & $+1.75\%$ & $+0.86\%$ & $+10.7\%$ & $9.95{\times}10^{-6}$ & $+0.07\%$ & $+0.05\%$ & $+1.29\%$ \\
+    BoB $35^3$ ($4{\times}4$) & \textbf{100} & $\mathbf{1.32{\times}10^{-5}}$ & \textbf{+1.84\%} & \textbf{+0.93\%} & \textbf{+11.3\%} & $\mathbf{1.03{\times}10^{-6}}$ & \textbf{+0.22\%} & \textbf{+0.20\%} & \textbf{+2.85\%} \\
+    \midrule
+    Gulf Str.\ $40^3$ ($4{\times}4$) & $0$ & $1.34{\times}10^{-3}$ & --- & --- & --- & $1.99{\times}10^{-4}$ & --- & --- & --- \\
+    Gulf Str.\ $40^3$ ($4{\times}4$) & $10$ & $3.76{\times}10^{-5}$ & $+0.01\%$ & $+0.00\%$ & $+0.02\%$ & $4.48{\times}10^{-6}$ & $+0.02\%$ & $+0.03\%$ & $+0.08\%$ \\
+    Gulf Str.\ $40^3$ ($4{\times}4$) & \textbf{100} & $\mathbf{3.86{\times}10^{-6}}$ & \textbf{+0.01\%} & \textbf{+0.00\%} & \textbf{+0.03\%} & $\mathbf{4.99{\times}10^{-7}}$ & \textbf{+0.07\%} & \textbf{+0.06\%} & \textbf{+0.18\%} \\
+    \midrule
+    Gulf Str.\ $40^3$ ($8{\times}8$) & $0$ & $1.34{\times}10^{-3}$ & --- & --- & --- & $1.99{\times}10^{-4}$ & --- & --- & --- \\
+    Gulf Str.\ $40^3$ ($8{\times}8$) & $10$ & $3.72{\times}10^{-5}$ & $+0.02\%$ & $+0.01\%$ & $+0.05\%$ & $4.42{\times}10^{-6}$ & $+0.05\%$ & $+0.05\%$ & $+0.14\%$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\setcounter{figure}{14}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.98\linewidth]{supp_paper_fig15_cons_tradeoff.pdf}
+  \caption{\textbf{(Matches Manuscript Figure~15)} Soft-conservation weight sweep ($4{\times}4$ tiles, $p=2$, $c_{\mathrm{target}}=1$) comparing core pointwise (solid) vs.\ exact cell-average (dashed) percentage RMSE change relative to $w=0$ for temperature (left) and salinity (right).}
+  \label{fig:paper15}
+\end{figure}
+
+% ============================================================================
+\clearpage
+\section{Surface Horizontal Structures Limiting Uniform-Grid Accuracy}
+\label{sec:horiz-structures}
+
+Although field-adaptive vertical knots deliver substantial gains wherever vertical stratification dominates the error budget---cutting core cell-average RMSE by $23.2\%$ (T) and $28.7\%$ (S) on Niskine $25{\times}25{\times}31$ ($-33.8\%$ T / $-43.9\%$ S in the mid-depth pycnocline), by $10.4\%$ (S) on BoB $25^3$ (matching level-adaptive $25{\times}25{\times}35$ with $29\%$ fewer control points), and by $21$--$27\%$ at halocline levels~1--2 on BoB $35^3$---Paper Figure~\ref{fig:paper12}(e--f) shows that BoB levels~5--9 and Gulf Stream $40^3$ hit a hard resolution floor once vertical knots are well placed.
+
+Figure~\ref{fig:horiz-structures} isolates the physical cause directly on the native MPAS-Ocean Voronoi polygons at level~5 ($\approx 13.5\,\mathrm{m}$ depth). In both basins, smooth interior ocean water is reconstructed to near-zero residual, while nearly all remaining error collapses onto narrow, high-contrast horizontal fronts and filaments whose width ($1$--$3$ MPAS cells) is comparable to or smaller than a single uniform horizontal knot span ($35{\times}35$ on BoB; $40{\times}40$ on Gulf Stream):
+\begin{itemize}
+  \item \textbf{Bay of Bengal salinity (top row):} Narrow freshwater river-plume ribbons and coastal eddy filaments along $16^\circ$--$21^\circ\mathrm{N}$ create $1\,\mathrm{PSU}$ ridges spanning only $1$--$2$ horizontal knot intervals, producing alternating $\pm 0.10$--$0.26\,\mathrm{PSU}$ smoothing dipoles (transect $A$--$A'$).
+  \item \textbf{Gulf Stream temperature (bottom row):} The Gulf Stream north wall and northern slope-water filaments undergo a $13\,\degC$ drop ($24 \to 11\,\degC$) over roughly $1.5$ horizontal knot spans, inducing localized $\pm 1.5$--$3.8\,\degC$ frontal-lag and Gibbs-like overshoots (transect $B$--$B'$) while the smooth Sargasso Sea interior stays near zero error.
+\end{itemize}
+
+\renewcommand{\figurename}{Figure}
+\renewcommand{\thefigure}{\arabic{figure}}
+\setcounter{figure}{6}
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{supp_horizontal_structures.pdf}
+  \caption{Sharp near-surface horizontal structures limiting uniform-horizontal-knot MFA accuracy at MPAS level~5 ($\approx 13.5\,\mathrm{m}$ depth) for Bay of Bengal $35^3$ salinity (top, a--c) and Gulf Stream $40^3$ temperature (bottom, d--f), both using field-adaptive vertical knots ($\gamma=0.65$). Left (a, d): exact MPAS Voronoi cells colored by true tracer value with meridional transects $A$--$A'$ and $B$--$B'$. Middle (b, e): signed MFA residual ($\text{MFA} - \text{MPAS}$) overlaid with the uniform interior horizontal knot mesh. Right (c, f): cell-by-cell 1D transects comparing MPAS truth (black) against the $p=2$ MFA spline (vermilion) with horizontal knot planes marked (dotted).}
+  \label{fig:horiz-structures}
+\end{figure}
+
+\end{document}

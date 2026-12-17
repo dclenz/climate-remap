@@ -55,6 +55,13 @@ struct RoundTripOptions
     int serializeReverse = 1;
     int writeForwardH5M = 1;
     int allowUnregularized = 0;
+    int uniformVerticalKnots = 0;
+    int fieldVerticalKnots = 0;
+    real_t fieldKnotGamma = 0.65;
+    real_t fieldKnotFloor = 0.10;
+    real_t fieldKnotCap = 0.95;
+    int cellAverageMetrics = 0;
+    int dumpLevelCsv = -1;
     real_t holdoutFraction = 0;
     int holdoutSeed = 42;
     int geometryDegree = 1;
@@ -75,6 +82,20 @@ void registerOptions(opts::Options& options, RoundTripOptions& config)
     options >> opts::Option('P', "conservation_tiles", config.conservationTiles,
                             " tiles per horizontal axis (1 for global only, 0 skips diagnostics by default)");
     options >> opts::Option('U', "allow_unregularized", config.allowUnregularized, " allow regularization == 0 for ablation studies when 1");
+    options >> opts::Option('K', "uniform_vertical_knots", config.uniformVerticalKnots,
+                            " use uniform clamped vertical knots instead of level-adaptive knots when 1");
+    options >> opts::Option('F', "field_vertical_knots", config.fieldVerticalKnots,
+                            " use curvature/gradient-weighted field-adaptive vertical knots when 1");
+    options >> opts::Option('G', "field_knot_gamma", config.fieldKnotGamma,
+                            " exponent on normalized vertical feature density (default 0.65)");
+    options >> opts::Option('L', "field_knot_floor", config.fieldKnotFloor,
+                            " minimum relative weight floor per discrete vertical level gap (default 0.10)");
+    options >> opts::Option('M', "field_knot_cap", config.fieldKnotCap,
+                            " maximum knot share per discrete vertical level gap (default 0.95)");
+    options >> opts::Option('A', "cell_average_metrics", config.cellAverageMetrics,
+                            " compute exact Green's-theorem MPAS cell-average vs pointwise metrics when 1");
+    options >> opts::Option('D', "dump_level_csv", config.dumpLevelCsv,
+                            " dump per-cell source true/MFA/error CSV at this vertical level index when >= 0");
     options >> opts::Option('k', "reg1and2", config.forwardRegularizeFirstAndSecond, " forward regularize first and second derivatives when 1");
     options >> opts::Option('j', "reverse_reg1and2", config.reverseRegularizeFirstAndSecond, " reverse regularize first and second derivatives when 1");
     options >> opts::Option('r', "varNames", config.variableNames, " MPAS variable name; repeat for each field");
@@ -263,6 +284,10 @@ int main(int argc, char** argv)
     fmt::print(stderr, "Source-only mode: {}\n", config.sourceOnly != 0);
     fmt::print(stderr, "Write forward H5M: {}\n", config.writeForwardH5M != 0);
     fmt::print(stderr, "Holdout fraction: {} (seed={})\n", config.holdoutFraction, config.holdoutSeed);
+    fmt::print(stderr, "Uniform vertical knots: {}\n", config.uniformVerticalKnots != 0);
+    fmt::print(stderr, "Field-adaptive vertical knots: {} (gamma={}, floor={}, cap={})\n",
+               config.fieldVerticalKnots != 0, config.fieldKnotGamma, config.fieldKnotFloor, config.fieldKnotCap);
+    fmt::print(stderr, "Cell-average metrics: {}\n", config.cellAverageMetrics != 0);
     fmt::print(stderr, "Serialize forward MFA: {}\n", config.serializeForward != 0);
     fmt::print(stderr, "Serialize reverse MFA: {}\n", config.serializeReverse != 0);
 
@@ -293,6 +318,12 @@ int main(int argc, char** argv)
         block->varNames = config.variableNames;
         block->conservationWeight = config.conservationWeight;
         block->conservationTiles = config.conservationTiles;
+        block->uniformVerticalKnots = config.uniformVerticalKnots != 0;
+        block->fieldAdaptiveVerticalKnots = config.fieldVerticalKnots != 0;
+        block->fieldKnotGamma = config.fieldKnotGamma;
+        block->fieldKnotFloor = config.fieldKnotFloor;
+        block->fieldKnotCap = config.fieldKnotCap;
+        block->cellAverageMetrics = config.cellAverageMetrics != 0;
         block->holdoutFraction = config.holdoutFraction;
         block->holdoutSeed = static_cast<unsigned int>(config.holdoutSeed);
         block->configureForRoundTrip();
@@ -332,6 +363,12 @@ int main(int argc, char** argv)
             MPI_Abort(localComm, 1);
         }
         block->writeSourceReconstructionMetrics("source_reconstruction_metrics.csv");
+        if (config.cellAverageMetrics)
+            block->writeCellAverageMetrics("cell_average_metrics.csv");
+        if (config.dumpLevelCsv >= 0)
+            block->writeSourceLevelSliceCSV(
+                config.dumpLevelCsv,
+                fmt::format("source_level_{}_slice.csv", config.dumpLevelCsv));
         block->print_model(cp);
     });
     forward_time = MPI_Wtime() - forward_time;

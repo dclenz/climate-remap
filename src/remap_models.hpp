@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <mfa/mfa.hpp>
@@ -37,15 +39,120 @@ std::vector<T> interpolateInteriorKnots(const std::vector<T>& levelParams,
 }
 
 template <typename T>
+struct VerticalKnotConfig
+{
+    bool uniform = false;
+    bool fieldAdaptive = false;
+    T gamma = static_cast<T>(0.65);
+    T floor = static_cast<T>(0.10);
+    T maxPerGap = static_cast<T>(0.95);
+};
+
+// Distributes numInteriorKnots along monotonically increasing levelParams using nonnegative
+// per-gap weights (size = levelParams.size() - 1), enforcing a water-filling cap of at most
+// maxPerGap knots per discrete level gap so no vertical knot span is left devoid of samples.
+template <typename T>
+std::vector<T> interpolateWeightedInteriorKnots(const std::vector<T>& levelParams,
+                                                const std::vector<T>& rawGapWeights,
+                                                int numInteriorKnots,
+                                                T maxPerGap)
+{
+    const size_t nGaps = levelParams.size() - 1;
+    const T targetSum = static_cast<T>(numInteriorKnots + 1);
+    std::vector<T> w(nGaps, static_cast<T>(1));
+    for (size_t m = 0; m < nGaps; ++m)
+        w[m] = std::max(rawGapWeights[m], static_cast<T>(1e-12));
+
+    // Water-filling cap: scale free weights to hit targetSum while clamping any weight > maxPerGap.
+    if (maxPerGap > static_cast<T>(0) && maxPerGap * static_cast<T>(nGaps) > targetSum)
+    {
+        std::vector<char> fixed(nGaps, 0);
+        T remaining = targetSum;
+        for (size_t iter = 0; iter < nGaps; ++iter)
+        {
+            T freeSum = 0;
+            size_t freeCount = 0;
+            for (size_t m = 0; m < nGaps; ++m)
+            {
+                if (!fixed[m])
+                {
+                    freeSum += w[m];
+                    ++freeCount;
+                }
+            }
+            if (freeCount == 0)
+                break;
+            if (freeSum <= static_cast<T>(0))
+            {
+                for (size_t m = 0; m < nGaps; ++m)
+                    if (!fixed[m])
+                        w[m] = remaining / static_cast<T>(freeCount);
+                break;
+            }
+            const T scale = remaining / freeSum;
+            bool anyOver = false;
+            size_t fixedCount = 0;
+            for (size_t m = 0; m < nGaps; ++m)
+            {
+                if (!fixed[m])
+                {
+                    w[m] *= scale;
+                    if (w[m] > maxPerGap)
+                    {
+                        w[m] = maxPerGap;
+                        fixed[m] = 1;
+                        anyOver = true;
+                    }
+                }
+                if (fixed[m])
+                    ++fixedCount;
+            }
+            if (!anyOver)
+                break;
+            remaining = targetSum - static_cast<T>(fixedCount) * maxPerGap;
+        }
+    }
+    else
+    {
+        T sumW = 0;
+        for (T v : w)
+            sumW += v;
+        for (T& v : w)
+            v = (sumW > static_cast<T>(0)) ? (v * targetSum / sumW) : (targetSum / static_cast<T>(nGaps));
+    }
+
+    std::vector<T> cdf(nGaps + 1, static_cast<T>(0));
+    for (size_t m = 0; m < nGaps; ++m)
+        cdf[m + 1] = cdf[m] + w[m];
+
+    std::vector<T> knots(numInteriorKnots);
+    size_t gap = 0;
+    for (int i = 0; i < numInteriorKnots; ++i)
+    {
+        const T target = static_cast<T>(i + 1);
+        while (gap + 1 < nGaps && cdf[gap + 1] < target)
+            ++gap;
+        const T denom = std::max(cdf[gap + 1] - cdf[gap], static_cast<T>(1e-15));
+        const T frac = std::clamp((target - cdf[gap]) / denom, static_cast<T>(0), static_cast<T>(1));
+        knots[i] = levelParams[gap] + frac * (levelParams[gap + 1] - levelParams[gap]);
+    }
+    return knots;
+}
+
+template <typename T>
 class RemapModels
 {
   public:
     // Sets the final set of knot vectors for the forward MFA. Computes the nonuniform vertical knot
     // vector, adds pinned knots, and then updates the forward MFA.
     void applyForwardVerticalKnots(mfa::MFA<T>& forwardMFA,
-                                   const std::vector<T>& sourceLevelMeanHeights,
-                                   T minHeight, T maxHeight, int domDim) const
+                                   const RemapDomain<T>& domain,
+                                   int domDim,
+                                   const VerticalKnotConfig<T>& vcfg) const
     {
+        const auto& sourceLevelMeanHeights = domain.sourceLevelMeanHeights();
+        const T minHeight = domain.minHeight();
+        const T maxHeight = domain.maxHeight();
         if (sourceLevelMeanHeights.size() < 2)
         {
             fmt::print(stderr, "ERROR: Need at least two MPAS vertical levels to set adaptive knots.\n");
@@ -62,18 +169,143 @@ class RemapModels
             exit(1);
         }
 
-        // Prepare list of depth levels in the source mesh (normalized to [0,1])
-        std::vector<T> levelParams;
-        levelParams.reserve(sourceLevelMeanHeights.size());
-        for (T height : sourceLevelMeanHeights)
+        // Prepare (param, origLevelIdx) pairs sorted ascending from deepest (0) to surface (1)
+        const size_t nLevels = sourceLevelMeanHeights.size();
+        std::vector<std::pair<T, size_t>> sortedLevels;
+        sortedLevels.reserve(nLevels);
+        for (size_t lv = 0; lv < nLevels; ++lv)
         {
-            T param = (height - minHeight) / (maxHeight - minHeight);
-            levelParams.push_back(std::max(static_cast<T>(0), std::min(static_cast<T>(1), param)));
+            T param = (sourceLevelMeanHeights[lv] - minHeight) / (maxHeight - minHeight);
+            param = std::max(static_cast<T>(0), std::min(static_cast<T>(1), param));
+            sortedLevels.emplace_back(param, lv);
         }
-        std::sort(levelParams.begin(), levelParams.end());
+        std::sort(sortedLevels.begin(), sortedLevels.end());
+
+        std::vector<T> levelParams(nLevels);
+        for (size_t i = 0; i < nLevels; ++i)
+            levelParams[i] = sortedLevels[i].first;
 
         // Compute interior knots
-        std::vector<T> zknots = interpolateInteriorKnots(levelParams, numInteriorKnots);
+        std::vector<T> zknots;
+        if (!vcfg.fieldAdaptive)
+        {
+            zknots = interpolateInteriorKnots(levelParams, numInteriorKnots);
+        }
+        else
+        {
+            // Field-adaptive vertical knots: weight each discrete level gap by normalized
+            // vertical first- and second-difference RMS across all active tracers, computed
+            // strictly on non-held-out columns to prevent data leakage.
+            const auto& evalSource = domain.sourceInput();
+            const auto& cellIDs = domain.sourceCellIDs();
+            const auto& heldOut = domain.sourceElementIsHeldOut();
+            const int geomDim = RemapDomain<T>::GeometryDimension;
+            const int nVars = static_cast<int>(evalSource.domain.cols()) - geomDim;
+
+            std::vector<T> varMin(nVars, std::numeric_limits<T>::infinity());
+            std::vector<T> varMax(nVars, -std::numeric_limits<T>::infinity());
+            for (size_t e = 0; e < cellIDs.size(); ++e)
+            {
+                if (e < heldOut.size() && heldOut[e])
+                    continue;
+                for (int cid : cellIDs[e])
+                {
+                    for (int v = 0; v < nVars; ++v)
+                    {
+                        const T val = evalSource.domain(cid, geomDim + v);
+                        if (val < varMin[v]) varMin[v] = val;
+                        if (val > varMax[v]) varMax[v] = val;
+                    }
+                }
+            }
+            std::vector<T> invRange(nVars, static_cast<T>(1));
+            for (int v = 0; v < nVars; ++v)
+            {
+                const T rng = varMax[v] - varMin[v];
+                invRange[v] = (rng > static_cast<T>(1e-12)) ? (static_cast<T>(1) / rng) : static_cast<T>(0);
+            }
+
+            // Accumulate normalized squared d1 (on gap k..k+1) and d2 (at level k) in MPAS level index
+            std::vector<double> d1SqSum(nLevels - 1, 0.0);
+            std::vector<size_t> d1Count(nLevels - 1, 0);
+            std::vector<double> d2SqSum(nLevels, 0.0);
+            std::vector<size_t> d2Count(nLevels, 0);
+
+            for (size_t e = 0; e < cellIDs.size(); ++e)
+            {
+                if (e < heldOut.size() && heldOut[e])
+                    continue;
+                const auto& col = cellIDs[e];
+                const size_t L = std::min(col.size(), nLevels);
+                for (size_t k = 0; k + 1 < L; ++k)
+                {
+                    double acc = 0.0;
+                    for (int v = 0; v < nVars; ++v)
+                    {
+                        const double dv = (evalSource.domain(col[k + 1], geomDim + v) -
+                                           evalSource.domain(col[k], geomDim + v)) * invRange[v];
+                        acc += dv * dv;
+                    }
+                    d1SqSum[k] += acc / std::max(nVars, 1);
+                    ++d1Count[k];
+                }
+                for (size_t k = 1; k + 1 < L; ++k)
+                {
+                    double acc = 0.0;
+                    for (int v = 0; v < nVars; ++v)
+                    {
+                        const double d2v = (evalSource.domain(col[k + 1], geomDim + v) -
+                                            2.0 * evalSource.domain(col[k], geomDim + v) +
+                                            evalSource.domain(col[k - 1], geomDim + v)) * invRange[v];
+                        acc += d2v * d2v;
+                    }
+                    d2SqSum[k] += acc / std::max(nVars, 1);
+                    ++d2Count[k];
+                }
+            }
+
+            std::vector<double> d1Rms(nLevels - 1, 0.0);
+            for (size_t k = 0; k + 1 < nLevels; ++k)
+                if (d1Count[k] > 0)
+                    d1Rms[k] = std::sqrt(d1SqSum[k] / static_cast<double>(d1Count[k]));
+
+            std::vector<double> d2Rms(nLevels, 0.0);
+            for (size_t k = 1; k + 1 < nLevels; ++k)
+                if (d2Count[k] > 0)
+                    d2Rms[k] = std::sqrt(d2SqSum[k] / static_cast<double>(d2Count[k]));
+            if (nLevels >= 3)
+            {
+                d2Rms[0] = d2Rms[1];
+                d2Rms[nLevels - 1] = d2Rms[nLevels - 2];
+            }
+
+            // Map per-gap feature density onto sorted ascending levelParams gaps
+            std::vector<T> phi(nLevels - 1, static_cast<T>(0));
+            double phiMean = 0.0;
+            for (size_t m = 0; m + 1 < nLevels; ++m)
+            {
+                const size_t lvA = sortedLevels[m].second;
+                const size_t lvB = sortedLevels[m + 1].second;
+                const size_t kGap = std::min(lvA, lvB);
+                const double g1 = (kGap + 1 < nLevels) ? d1Rms[kGap] : 0.0;
+                const double g2 = 0.5 * (d2Rms[lvA] + d2Rms[lvB]);
+                const double val = std::sqrt(g1 * g1 + 4.0 * g2 * g2);
+                phi[m] = static_cast<T>(val);
+                phiMean += val;
+            }
+            phiMean /= static_cast<double>(nLevels - 1);
+            const double invMean = (phiMean > 1e-12) ? (1.0 / phiMean) : 0.0;
+
+            std::vector<T> rawWeights(nLevels - 1);
+            for (size_t m = 0; m + 1 < nLevels; ++m)
+            {
+                const double pNorm = static_cast<double>(phi[m]) * invMean;
+                rawWeights[m] = vcfg.floor + static_cast<T>(std::pow(std::max(pNorm, 0.0), static_cast<double>(vcfg.gamma)));
+            }
+            zknots = interpolateWeightedInteriorKnots(levelParams, rawWeights, numInteriorKnots, vcfg.maxPerGap);
+            fmt::print(stderr, "Field-adaptive vertical knots (gamma={}, floor={}, cap={}): {}\n",
+                       vcfg.gamma, vcfg.floor, vcfg.maxPerGap, mfa::print_vec(zknots));
+        }
 
         // Update the forward MFA with the new vertical knot vector
         std::vector<std::vector<T>> allknots(domDim);
@@ -90,12 +322,14 @@ class RemapModels
 
     std::unique_ptr<mfa::PointSet<T>> applyForward(
         mfa::MFA<T>& forwardMFA, RemapDomain<T>& domain, const mfa::MFAInfo& info,
-        bool dumpMatrices, T conservationWeight)
+        bool dumpMatrices, T conservationWeight,
+        const VerticalKnotConfig<T>& vcfg = VerticalKnotConfig<T>{})
     {
         auto& target = domain.targetInput();
         const int geomDim = RemapDomain<T>::GeometryDimension;
         auto forwardApprox = std::make_unique<mfa::PointSet<T>>(target.params, target.model_dims());
-        fitSource(forwardMFA, domain, info, dumpMatrices, conservationWeight, forwardApprox.get());
+        fitSource(forwardMFA, domain, info, dumpMatrices, conservationWeight,
+                  forwardApprox.get(), vcfg);
 
         forwardApprox->domain.leftCols(geomDim) = target.domain.leftCols(geomDim);
         const double decodeStart = MPI_Wtime();
@@ -117,15 +351,25 @@ class RemapModels
 
     void fitSource(mfa::MFA<T>& forwardMFA, RemapDomain<T>& domain,
                    const mfa::MFAInfo& info, bool dumpMatrices,
-                   T conservationWeight, mfa::PointSet<T>* target = nullptr)
+                   T conservationWeight, mfa::PointSet<T>* target = nullptr,
+                   const VerticalKnotConfig<T>& vcfg = VerticalKnotConfig<T>{})
     {
         auto& fitSourceData = domain.sourceFitInput();
         auto& evalSourceData = domain.sourceInput();
         const int geomDim = RemapDomain<T>::GeometryDimension;
         if (forwardMFA.dom_dim == 3)
-            applyForwardVerticalKnots(
-                forwardMFA, domain.sourceLevelMeanHeights(),
-                domain.minHeight(), domain.maxHeight(), forwardMFA.dom_dim);
+        {
+            if (vcfg.uniform)
+            {
+                const auto& zknots = forwardMFA.var(0).tmesh.all_knots[2];
+                fmt::print(stderr, "Using uniform vertical knots ({} entries): {}\n",
+                           zknots.size(), mfa::print_vec(zknots));
+            }
+            else
+            {
+                applyForwardVerticalKnots(forwardMFA, domain, forwardMFA.dom_dim, vcfg);
+            }
+        }
         if (dumpMatrices)
         {
             forwardMFA.dumpCollocationMatrixEncode(0, &fitSourceData);
